@@ -67,6 +67,19 @@ Commands in Pi's built-in `bash` / `powershell` calls and in jobs are highlighte
 
 The package also includes the `oh-my-pi` dark theme, and makes Pi's copy work inside tmux through OSC 52. See [Interface](docs/en/interface.md).
 
+## OpenAI Responses recovery
+
+Some OpenAI Responses endpoints, typically behind a gateway that switches between upstream accounts, reject a request because the history was created under another account. Without help, the session keeps failing on the same history.
+
+Off by default. Set `runtime.openAIResponsesAutoRecovery` to `true` (or toggle it in `/suite`) and run `/reload`. The suite then repairs the history and continues automatically in two cases:
+
+- **Item IDs from another resource.** The endpoint reports a resource, ownership or missing-dependency error. The suite removes the upstream `id` from the history items that the failed request carried.
+- **Encrypted reasoning that can't be decrypted.** The suite drops the reasoning items that the new account cannot verify and removes the upstream IDs from the other items. Reasoning produced afterwards is replayed as usual.
+
+Messages, tool calls and tool outputs stay intact. The original history stays on disk; the failed message is only hidden from the model's context. The main session and subagents are both covered, and an active goal keeps its progress while the repair runs.
+
+Recovery is conservative: it only acts on `openai-responses` models, only when the failed request can be replayed on its own, and never when the response already produced content or tool calls, so side effects are not repeated. Rate limits, auth and quota errors, context overflow and ordinary schema errors are left alone. Retries use Pi's own retry budget. Details are in [OpenAI Responses recovery](docs/en/configuration.md#openai-responses-recovery).
+
 ## Commands
 
 | Command | What it does |
