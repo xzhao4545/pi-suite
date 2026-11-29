@@ -4,7 +4,8 @@ import { bucket } from './state.ts';
 import type { JobReader } from './control.ts';
 import { isWorkflowGate, type JobSummary, type Workspace } from './types.ts';
 import { displayName, summaryLine } from './index.ts';
-import { field, part, plainDetailLines, statePart, type StructuredDetails } from '../ui/structured-details.ts';
+import { elapsedText } from '../ui/format.ts';
+import { field, outputRow, part, plainDetailLines, section, statePart, type StructuredDetails } from '../ui/structured-details.ts';
 export { readJobLog, renderInput, streamsOf } from './output.ts';
 
 /** Filters shared by job_list and /jobs: same buckets and session scope as the status count. */
@@ -29,34 +30,40 @@ export async function listJobs(manager: JobReader, workspace: Workspace, query: 
     { budgetBytes: query.budgetBytes, size: row => Buffer.byteLength(summaryLine(row.job) + boundedText(displayName(row.job), 200) + (row.job.error ?? '')) + 80 });
   return { rows: page, nextCursor, errors };
 }
-/** One field list feeds both the model-visible receipt and the colored Details pane. */
-export function jobDetailView(job: JobSummary, fullCommand = false): StructuredDetails {
+/** Share the fields, but keep viewer presentation separate from the model-visible receipt. */
+export function jobDetailView(job: JobSummary, fullCommand = false, surface: 'receipt' | 'viewer' = 'receipt'): StructuredDetails {
+  const viewer = surface === 'viewer';
+  const label = (display: string, receipt: string) => viewer ? display : receipt;
   const command = !fullCommand && job.command.length > 2000 ? `${job.command.slice(0, 2000)}… [${job.command.length} chars]` : job.command;
   const {cleanup} = job;
   const exit = job.exitCode ?? job.signal;
-  const details: StructuredDetails = {rows: [
-    field('name:', part(displayName(job), 'heading')), field('cwd:', part(job.cwd, 'meta')),
-    field('mode:', job.mode), field('state:', statePart(job.state)),
-    field('runtime:', job.elapsedMs === undefined ? 'not started' : part(`${(job.elapsedMs / 1000).toFixed(1)}s`, 'number')), null,
-    field('command:', command), null,
-    field('created', part(job.createdAt, 'meta'),
-      ...(job.startedAt ? [part(' · started ', 'label'), part(job.startedAt, 'meta')] : []),
-      ...(job.endedAt ? [part(' · ended ', 'label'), part(job.endedAt, 'meta')] : [])),
-    job.exitCode !== null || job.signal ? field('exit:', part(`${exit}`, typeof exit === 'number' ? 'number' : undefined)) : undefined,
-    job.timeoutMs ? field('timeoutMs:', part(job.timeoutMs, 'number')) : undefined,
-    job.handsFree ? field('supervision:', job.handsFree.config.mode, part(' · updates ', 'label'), part(job.handsFree.updates, 'number'),
+  return {rows: [
+    field(label('Name:', 'name:'), part(displayName(job), 'heading')), field(label('CWD:', 'cwd:'), part(job.cwd, 'meta')),
+    field(label('Mode:', 'mode:'), job.mode), field(label('State:', 'state:'), statePart(job.state)),
+    field(label('Runtime:', 'runtime:'), job.elapsedMs === undefined ? 'not started'
+      : part(viewer ? elapsedText(job.elapsedMs) : `${(job.elapsedMs / 1000).toFixed(1)}s`, 'number')), null,
+    field(label('Command:', 'command:'), command), null,
+    field(label('Created:', 'created'), part(job.createdAt, 'meta'),
+      ...(!viewer && job.startedAt ? [part(' · started ', 'label'), part(job.startedAt, 'meta')] : []),
+      ...(!viewer && job.endedAt ? [part(' · ended ', 'label'), part(job.endedAt, 'meta')] : [])),
+    viewer && job.startedAt ? field('Started:', part(job.startedAt, 'meta')) : undefined,
+    viewer && job.endedAt ? field('Ended:', part(job.endedAt, 'meta')) : undefined,
+    job.exitCode !== null || job.signal ? field(label('Exit:', 'exit:'), part(`${exit}`, typeof exit === 'number' ? 'number' : undefined)) : undefined,
+    job.timeoutMs ? field(label('Timeout:', 'timeoutMs:'), part(viewer ? `${job.timeoutMs}ms` : job.timeoutMs, 'number')) : undefined,
+    job.handsFree ? field(label('Supervision:', 'supervision:'), job.handsFree.config.mode, part(' · updates ', 'label'), part(job.handsFree.updates, 'number'),
       part(' · output budget ', 'label'), part(`${job.handsFree.totalCharsSent}/${job.handsFree.config.maxTotalChars} chars`, 'number')) : undefined,
-    field('cleanup:', statePart(cleanup.state, cleanup.state === 'pending' ? 'cleanup pending' : cleanup.state === 'unconfirmed' ? 'cleanup unconfirmed' : 'completed'),
+    field(label('Cleanup:', 'cleanup:'), statePart(cleanup.state, cleanup.state === 'pending' ? 'cleanup pending' : cleanup.state === 'unconfirmed' ? 'cleanup unconfirmed' : 'completed'),
       ...(cleanup.error ? [part(` (${cleanup.error})`, 'error')] : [])),
-    ...(job.error ? [null, field('error:', part(job.error, 'error'))] : []), null,
-    job.taskId ? field('task:', part(job.taskId, 'id'), part(' · source generation: ', 'label'), part(job.taskGeneration ?? 'unavailable (legacy link expired)', 'id')) : undefined,
-    job.creator ? field('created by', part(`${job.creator.agentId ?? job.creator.workflowId}`, 'id'), part(' '), part(job.creator.runId, 'id')) : undefined,
+    ...(job.error ? [null, field(label('Error:', 'error:'), part(job.error, 'error'))] : []), null,
+    job.taskId ? field(label('Task:', 'task:'), part(job.taskId, 'id'),
+      ...(!viewer ? [part(' · source generation: ', 'label'), part(job.taskGeneration ?? 'unavailable (legacy link expired)', 'id')] : [])) : undefined,
+    job.creator ? field(label('Created by:', 'created by'), part(`${job.creator.agentId ?? job.creator.workflowId}`, 'id'), part(' '), part(job.creator.runId, 'id')) : undefined,
+    ...(viewer && job.outputPreview !== undefined ? [section('Output:'), outputRow(job.outputPreview)] : []),
   ]};
-  return details;
 }
 export const jobDetail = (job: JobSummary, fullCommand = false): string[] => plainDetailLines(jobDetailView(job, fullCommand));
 
 export function jobViewerDetails(job: JobSummary, live = true): StructuredDetails {
-  return {rows: [field('ID:', part(job.id, 'id')), ...jobDetailView(job, true).rows,
+  return {rows: [field('ID:', part(job.id, 'id')), ...jobDetailView(job, true, 'viewer').rows,
     live ? undefined : [part('history only: not controlled by this Pi process', 'meta')]]};
 }

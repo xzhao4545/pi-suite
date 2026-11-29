@@ -25,7 +25,7 @@ export function agentDetails(record: AgentRecord, permissions?: {readonly: boole
     field('Created:', part(record.createdAt, 'meta')),
     record.startedAt ? field('Started:', part(record.startedAt, 'meta')) : undefined,
     ...(record.taskId || record.workflowId ? [null,
-      record.taskId ? field('Task:', part(record.taskId, 'id'), part(' · source generation: ', 'label'), part(record.taskGeneration ?? 'unavailable (assignment expired)', 'id')) : undefined,
+      record.taskId ? field('Task:', part(record.taskId, 'id')) : undefined,
       record.workflowId ? field('Workflow:', part(record.workflowId, 'id')) : undefined, null,
     ] : []),
     record.endedAt ? field('Ended:', part(record.endedAt, 'meta')) : undefined,

@@ -112,13 +112,18 @@ export function paginate<T>(items: T[], position: (item: T) => Position, cursor:
 
 /** Byte-offset paging, regex search and default smart truncation; shared by job_read and agent_read. */
 export const readFields = {
-  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Raw byte offset; returns nextOffset' })),
+  line: Type.Optional(Type.Integer({ description: '1-based start line; negative counts from the end (-50 = the last 50 lines). Lines are newline-separated lines of the raw log' })),
+  lines: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_LIMITS.maxLines, description: 'With line: how many lines to read; default as many as limitBytes allows' })),
+  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Raw byte offset; returns nextOffset. With line: bytes after the start of that line' })),
   limitBytes: Type.Optional(Type.Integer({ minimum: 64, maximum: READ_LIMITS.maxBytes, description: `Default ${READ_LIMITS.defaultBytes}` })),
   search: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: 'Regex, /re/flags; case-insensitive by default' })),
   context: Type.Optional(Type.Integer({ minimum: 0, maximum: READ_LIMITS.maxContext, description: `Lines around matches, default ${READ_LIMITS.defaultContext}` })),
 };
-export function rejectContextWithoutSearch(params: { search?: string; context?: number }): void {
+export function rejectContextWithoutSearch(params: { search?: string; context?: number; line?: number; lines?: number }): void {
   if (params.context !== undefined && params.search === undefined) throw new ToolError('INVALID_ARGS', 'context requires search. Add search or omit context.');
+  if (params.line === 0) throw new ToolError('INVALID_ARGS', 'line starts at 1; use a negative line to count from the end, e.g. -50 for the last 50 lines.');
+  if (params.lines !== undefined && params.line === undefined) throw new ToolError('INVALID_ARGS', 'lines requires line. Add line or omit lines.');
+  if (params.lines !== undefined && params.search !== undefined) throw new ToolError('INVALID_ARGS', 'lines cannot be combined with search; use limitBytes or context to bound a search.');
 }
 
 /** stop result shared by job_stop and agent_stop; affected lists every cascaded object's real state. */

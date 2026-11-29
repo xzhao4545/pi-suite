@@ -125,6 +125,24 @@ test('one pipe viewer bounds multiline command and preserves per-stream search, 
   } finally { view?.dispose(); await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
 });
 
+test('d shows the saved output and filters internal task and ownership fields from displayed JSON', {timeout: 10000}, async () => {
+  const root = agentDir(), jobs = manager(root);
+  let view: JobView | undefined;
+  try {
+    const started = await jobs.start({...owner, cwd: root, command: 'printf "saved-%s\\n" preview',
+      taskId: '1.2', taskGeneration: 'initial:fixture'}, testShell());
+    const job = await jobs.wait(started.id);
+    view = new JobView(terminal(100, 120), theme, {} as never, {job, live: true, readonly: true, control: jobs, keys, navigation: new ViewerNavigation()}, () => {});
+    await view.initialize(); view.handleInput('d');
+    const [summary, raw] = view.render(120).map(line => stripVTControlCharacters(line).trimEnd()).join('\n').split('All saved fields:');
+    assert.match(summary, /^Task: 1\.2$/m);
+    assert.match(summary, /Output:.*\nstdout:\nsaved-preview/);
+    assert.match(raw, /"taskId": "1\.2"/);
+    assert.doesNotMatch(`${summary}${raw}`, /generation|initial:|ownerRuntimeId|ownerSessionId|anchorEntryId/i);
+    assert.equal(jobs.peek(job.id).taskGeneration, 'initial:fixture');
+  } finally { view?.dispose(); await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
+});
+
 test('same-screen PTY defaults to readonly browsing, resizes only the true screen and releases its own subscriptions/control', {timeout: 15000}, async () => {
   const root = agentDir(), jobs = manager(root), navigation = new ViewerNavigation();
   let view: JobView | undefined, detached = false;

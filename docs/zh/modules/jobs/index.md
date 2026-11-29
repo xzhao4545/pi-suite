@@ -21,8 +21,8 @@ job 按工作区归类：job cwd 所在的 Git 顶层目录；不在仓库中或
 | --- | --- |
 | `job_start` | `command` 或 `agent`（[CLI 预设](cli-and-hands-free.md#cli-预设)）、`mode?`、`name?`、`cwd?`、`timeoutMs?`（默认不限时）、`taskId?` 与 `taskGeneration?`、`attach?`、`monitor?`、`handsFree?`。立即返回 job ID。不要加 `&` 或 `nohup`。 |
 | `job_list` | `state?`（默认 `active`，可选 `finished`、`all`）、`scope?`（默认 `session`，可选 `workspace`）、`cursor?`、`limit?`（默认 10，最大 100）。 |
-| `job_get` | `id`、`detail?`。`detail: true` 增加完整命令、cwd、时间、归属和监督设置。 |
-| `job_read` | `id`、`stream?`、`offset?`、`limitBytes?`、`search?`、`context?`。pipe 的流：`stdout`（默认）、`stderr`、`input`。PTY 的流：`output`（默认）、`input`。带监视器的 job 另有 `events`。见 [读取输出](../../concepts.md#读取输出)。 |
+| `job_get` | `id`、`detail?`。job 结算后还显示保存的输出摘要。`detail: true` 增加完整命令、cwd、时间、归属和监督设置。 |
+| `job_read` | `id`、`stream?`、`line?`、`lines?`、`offset?`、`limitBytes?`、`search?`、`context?`。pipe 的流：`stdout`（默认）、`stderr`、`input`。PTY 的流：`output`（默认）、`input`。带监视器的 job 另有 `events`。见 [读取输出](../../concepts.md#读取输出)。 |
 | `job_write` | `id`，以及 `input`、`keys`（命名按键，如 `enter`、`up`、`ctrl+c`；仅 PTY）、`paste` 三者之一。`submit` 追加回车。`sensitive` 不把正文写入输入日志。`endInput` 关闭 pipe 的 stdin。也可以不带正文，只传 `submit` 或 `endInput`。 |
 | `job_stop` | `id`。返回真实结果：`requested`、`cleanup` 和 `affected`。 |
 

@@ -9,7 +9,8 @@ export function readPageFields(page: ReadPage & { stream: string }): ToolField[]
     { label: 'nextOffset', value: String(page.nextOffset) },
     { label: 'totalBytes', value: String(page.totalBytes) },
     { label: 'endOfStream', value: String(page.endOfStream) },
-    ...page.matches !== undefined ? [{ label: 'matches', value: String(page.matches) }] : [],
+    ...page.firstLine !== undefined && page.lastLine !== undefined ? [{ label: 'lines', value: `${page.firstLine}-${page.lastLine}${page.totalLines !== undefined ? ` of ${page.totalLines}` : ''}` }] : [],
+    ...page.matches !== undefined ? [{ label: 'matches', value: `${page.matches}${page.endOfStream ? '' : '+'}` }] : [],
     ...page.truncated ? [{ label: 'omittedBytes', value: String(page.truncated.omittedBytes) }] : [],
   ];
 }

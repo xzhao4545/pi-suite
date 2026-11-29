@@ -61,6 +61,18 @@ A two-level task list (groups and child tasks) that the model maintains and the 
 
 The Dock shows the goal, tasks, subagents, jobs and workflows; press ← in an empty editor to select a row. `/tasks`, `/jobs` and `/subagents` share one browser layout, whose detail pane colors names, IDs, states and errors.
 
+![The Dock shows the task tree above running subagents](docs/img/dock.png)
+
+*The Dock: a task tree with group progress, and the subagents running for it.*
+
+![The /subagents browser with the run list on the left and details on the right](docs/img/subagent_list.png)
+
+*`/subagents`: runs on the left; model, tokens, runtime, input and output on the right.*
+
+![A subagent transcript with tool calls and their output](docs/img/subagent_page.png)
+
+*Press Enter on a run to read its transcript, including tool calls and their output.*
+
 Each suite tool call and notification takes one line and expands to labeled fields; a failed tool shows the first line of its error. Results from all modules are merged into one notification per wake-up and delivered only to the session that owns the work.
 
 Commands in Pi's built-in `bash` / `powershell` calls and in jobs are highlighted by structure: program, options, variables, strings, operators and redirections. The highlighter only scans the text and never runs the command.

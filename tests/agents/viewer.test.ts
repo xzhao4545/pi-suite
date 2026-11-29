@@ -16,6 +16,7 @@ import { childSuite } from '../../src/agents/child.ts';
 import { showAgent } from '../../src/agents/viewer.ts';
 import { agentDetails } from '../../src/agents/viewer-info.ts';
 import { loadConfig } from '../../src/runtime/config.ts';
+import { TaskStore } from '../../src/tasks/store.ts';
 import { DetailsView, showDetails } from '../../src/ui/details.ts';
 import { Dock } from '../../src/ui/dock.ts';
 
@@ -59,12 +60,16 @@ test('agent details toggle Markdown output from the reader without shortening no
   const h = await setup(), dock = new Dock();
   try {
     const result = ['**Rendered result**', '', ...Array.from({length: 30}, (_, i) => `- Item ${i + 1}`)].join('\n');
+    const taskStore = new TaskStore(join(h.root, 'viewer-tasks.json'));
+    const taskGeneration = taskStore.current.generation;
+    await taskStore.edit([{op: 'add', title: 'Group', children: ['Show output']}], taskGeneration);
     h.faux.setResponses([fauxAssistantMessage(result)]);
-    const run = await h.manager.start({prompt: 'show Markdown output'}, {ctx: h.ctx}, h.config);
+    const run = await h.manager.start({prompt: 'show Markdown output', taskId: '1.1', taskGeneration}, {ctx: h.ctx, taskStore}, h.config);
     assert.equal((await run.done.promise).state, 'completed');
     const steps = [(view: DetailsView) => view.handleInput('d'), (view: DetailsView) => {
       const screen = () => stripVTControlCharacters(view.render(120).join('\n'));
       view.handleInput('\x1b[F');
+      assert.equal(screen().split('\n').find(line => line.startsWith('Task:'))?.trimEnd(), 'Task: 1.1');
       assert.match(screen(), /Output: 32 lines · e expand/);
       assert.match(screen(), /e expand output/);
       assert.doesNotMatch(text(view), /Rendered result/);
@@ -80,8 +85,10 @@ test('agent details toggle Markdown output from the reader without shortening no
     await showAgent(scripted(h.ctx, steps), {manager: h.manager, admitSend: () => h.manager, ...renderers, scope: ctx => ({ctx})}, dock,
       run.record.id, run.record.runId, () => h.config);
     assert.equal(steps.length, 0);
-    await showDetails({...h.ctx, mode: 'rpc'}, dock, 'Agent details', agentDetails(run.record));
-    assert.ok(h.notices.at(-1)?.text.endsWith(`── Output ──\n${result}`));
+    await showDetails({...h.ctx, mode: 'rpc'}, dock, 'Agent details', agentDetails({...run.record, taskGeneration: undefined}));
+    const notice = h.notices.at(-1)?.text;
+    assert.equal(notice?.split('\n').find(line => line.startsWith('Task:')), 'Task: 1.1');
+    assert.ok(notice?.endsWith(`── Output ──\n${result}`));
   } finally { await h.cleanup(); }
 });
 

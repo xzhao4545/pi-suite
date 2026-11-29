@@ -36,7 +36,7 @@ agents 模块运行子代理：同一进程中的 Pi 子会话，各自拥有提
 | --- | --- |
 | `agent_start` | `prompt`、`type?`、`name?`、`background?`、`model?`、`thinking?`、`maxTurns?`、`taskId?` 与 `taskGeneration?`、`inheritContext?`、`isolated?`、`schedule?`。 |
 | `agent_list` | `state?`（默认 `active`，可选 `queued`、`finished`、`all`）、`scope?`（默认 `session`，可选 `workspace`）、`agentId?`、`cursor?`、`limit?`（默认 10，最大 100）。 |
-| `agent_get` | `id`、`runId?`、`detail?`。显示状态、活动、模型、thinking、任务和待回答的问题。`detail: true` 增加来源、上下文占用、token 用量和活动 job。 |
+| `agent_get` | `id`、`runId?`、`detail?`。显示状态、活动、模型、thinking、任务和待回答的问题；run 结束后还显示结果（最多 2 KiB，其余用 `agent_read`）。`detail: true` 增加来源、上下文占用、token 用量和活动 job。 |
 | `agent_read` | `id`、`runId?`、`stream?`（活动时默认 `transcript`，结束后默认 `result`），以及 [共享读取参数](../../concepts.md#读取输出)。 |
 | `agent_send` | `id`、`message`。返回 `answered`、`steered`、`queued` 或 `resumed`。只有直接父级可以发送。 |
 | `agent_stop` | `id`、`runId?`。停止该运行子树及其 job。 |

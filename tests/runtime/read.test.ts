@@ -4,7 +4,7 @@ import { closeSync, createWriteStream, mkdtempSync, openSync, rmSync, writeSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { fileSource, readBounded, textSource } from "../../src/runtime/read.ts";
+import { fileSource, pageNote, readBounded, textSource } from "../../src/runtime/read.ts";
 import { normalizeVisibleText } from "../../src/jobs/terminal/visible-text.ts";
 import { sanitizeText } from "../../src/runtime/text.ts";
 
@@ -128,4 +128,61 @@ test("PTY output reads as final visible text; pipe output drops control sequence
   assert.equal(normalizeVisibleText("\x1b[32m10%\r50%\r100%\x1b[0m done\n"), "100% done\n");
   assert.equal(normalizeVisibleText("tick\ntick\ntick\nend"), "tick  [×3]\nend");
   assert.equal(sanitizeText("\x1b[1mbold\x1b[0m\tcol\x07\n"), "bold\tcol\n");
+});
+
+test("line reads by 1-based or negative line, with lines and offset relative to the line start", async () => {
+  const text = Array.from({ length: 300 }, (_, i) => `row ${i + 1}`).join("\n") + "\n";
+  const source = textSource(text);
+  const middle = await readBounded(source, { line: 200, lines: 3 }, plain);
+  assert.equal(middle.text, "row 200\nrow 201\nrow 202\n");
+  assert.deepEqual([middle.firstLine, middle.lastLine, middle.totalLines], [200, 202, 300]);
+  assert.equal(middle.endOfStream, true); assert.match(pageNote(middle), /^ · lines 200-202 of 300$/);
+  const last = await readBounded(source, { line: -2 }, plain);
+  assert.equal(last.text, "row 299\nrow 300\n"); assert.equal(last.firstLine, 299); assert.equal(last.lastLine, 300); assert.equal(last.endOfStream, true);
+  const whole = await readBounded(source, { line: -300 }, plain);
+  assert.equal(whole.text.startsWith("row 1\n"), true);
+  const shifted = await readBounded(source, { line: 200, offset: 4, lines: 1 }, plain);
+  assert.equal(shifted.text, "200\n"); assert.equal(shifted.firstLine, 200);
+  // A negative line that does not fit limitBytes keeps the newest lines, cut on a line boundary.
+  for (const line of [-300, -250]) {
+    const newest = await readBounded(source, { line, limitBytes: 64 }, plain);
+    assert.ok(Buffer.byteLength(newest.text) <= 64); assert.equal(newest.endOfStream, true);
+    assert.ok(newest.text.endsWith("row 300\n")); assert.equal(newest.lastLine, 300); assert.ok(newest.firstLine! > 250);
+    assert.ok(newest.text.startsWith(`row ${newest.firstLine}\n`), "the first line is whole and numbered correctly");
+  }
+  const past = await readBounded(source, { line: 301 }, plain);
+  assert.match(past.text, /has 300 lines/); assert.equal(past.endOfStream, true);
+  await assert.rejects(readBounded(source, { line: 0 }, plain), (error: { code?: string }) => error.code === "INVALID_ARGS");
+  const bare = await readBounded(textSource("a\nb"), { line: -1 }, plain);
+  assert.equal(bare.text, "b"); assert.equal(bare.firstLine, 2); assert.equal(bare.totalLines, 2);
+  const empty = await readBounded(textSource(""), { line: -5 }, plain);
+  assert.equal(empty.text, ""); assert.equal(empty.totalLines, 0);
+  const wide = await readBounded(textSource("字\n你好\n"), { line: 2, offset: 1 }, plain);
+  assert.ok(!wide.text.includes("\uFFFD")); assert.equal(wide.text, "好\n");
+});
+
+test("search reports absolute line numbers that can be passed back as line", async () => {
+  const text = Array.from({ length: 120 }, (_, i) => i === 99 ? "ERROR here" : `ok ${i + 1}`).join("\n") + "\n";
+  const source = textSource(text);
+  const found = await readBounded(source, { search: "ERROR", context: 0 }, plain);
+  assert.match(found.text, /^100@\d+> ERROR here$/); assert.equal(found.endOfStream, true);
+  const again = await readBounded(source, { line: 100, lines: 1 }, plain);
+  assert.equal(again.text, "ERROR here\n");
+  const fromLine = await readBounded(source, { line: 90, search: "ERROR", context: 1 }, plain);
+  assert.match(fromLine.text, /^99  ok 99\n100@\d+> ERROR here\n101  ok 101$/);
+  const paged = await readBounded(source, { search: "ok", limitBytes: 64 }, plain);
+  assert.equal(paged.endOfStream, false); assert.match(pageNote(paged), /\+ matches/);
+  const resumed = await readBounded(source, { search: "ERROR", context: 0, offset: 10 }, plain);
+  assert.match(resumed.text, /^100@/);
+});
+
+test("without key lines the unused key share goes to the tail", async () => {
+  const text = Array.from({ length: 200 }, (_, i) => `err line ${i + 1} padding padding padding\n`).join("");
+  const page = await readBounded(textSource(text), { limitBytes: 1000 }, plain);
+  assert.equal(page.truncated!.keyLines, 0);
+  const [tailStart, end] = page.truncated!.tail;
+  assert.ok(end - tailStart > 700, `tail keeps the unused share: ${end - tailStart}`);
+  assert.ok(page.truncated!.head[1] <= tailStart && Buffer.byteLength(page.text) <= 1000 + 512);
+  assert.equal(page.truncated!.omittedBytes, tailStart - page.truncated!.head[1]);
+  assert.match(page.text, /err line 200 padding/);
 });

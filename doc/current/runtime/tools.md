@@ -20,7 +20,7 @@
 
 主会话和 child 的 `ask_user` 使用同一格式：状态、逐题编号、最多 24 个 Unicode 码点的短题干，以及完整的答案、评论和自定义输入。同名选项按原列表中的 `#N` 区分。`details` 保存完整题目、选项和回复。题目没有 `context`，选项可有 `description`；历史只读。`timed_out` 和 `skipped` 明示 `not consent`，自动选择逐题标为 `auto-selected`。`skipped` 保留部分作答，未答项标为 `unanswered`。`cancelled` 表示取消，不提供授权。child 结果附 `source: parent`。
 
-`job_read` 和 `agent_read` 复用 `runtime/read.ts`。默认截断时，`truncated.keys` 记录选中行及上下文的原始字节区间，正文标明省略范围。`full:` 从 `offset: 0` 开始连续读取；`more:` 用 `nextOffset` 接着读。两种提示都通过 `readContinuation`（生成续读参数）保留本次的搜索、上下文和字节上限。搜索正文、上下文和标注一起计入字节上限。超长行显式截断；结算预览也用 `boundedText`（按 UTF-8 字节数截断）。
+`job_read` 和 `agent_read` 复用 `runtime/read.ts`。默认截断时，`truncated.keys` 记录选中行及上下文的原始字节区间，正文标明省略范围。`full:` 从 `offset: 0` 开始连续读取；`more:` 用 `nextOffset` 接着读。两种提示都通过 `readContinuation`（生成续读参数）保留本次的搜索、上下文和字节上限。`line` 按原始日志的换行行读取（从 1 起，负数从末尾数），`lines` 限制行数，带 `line` 时 `offset` 是该行行首之后的字节偏移；负数 `line` 超过字节上限时保留最新的行并对齐行首；总行数只在不超过 `READ_LIMITS.lineCountBytes`（64 MiB）时计算。`search` 的行号是绝对行号，可直接作为 `line`；起点超出上限时回退为相对 `offset` 的行号，头部标明。`lines` 不能与 `search` 同用，也不能不带 `line`。搜索正文、上下文和标注一起计入字节上限。超长行显式截断；结算预览也用 `boundedText`（按 UTF-8 字节数截断）。
 
 读取器逐块扫描原始字节，到 LF 或 EOF 时才合并一行。整行参与匹配，返回时才按预算截断。扫描和拼接成本随输入线性增长，单行缓冲和解码占用随最长行增长。`boundedText` 只编码可能返回的前缀。
 
@@ -50,7 +50,7 @@ Ask Transcript 使用共享 renderer 查询，child 查看器使用该次执行�
 
 - agent_start/get/send 展开为 id、runId、state、model、thinking、turns、toolUses、任务关联、activity、usage 与 error 等字段；start 另有 promptSummary 和 resultSummary，send 先列 action，get 的 `detail:true` 另有模型/thinking 来源、contextUsage、lastUpdateAt，以及 question 与所属 jobs。agent_stop 与 job_stop 展开为 runId 或 job 字段、requested、cleanup 和 affected。
 - job_get 展开为 command、cwd、timeout、任务关联、state、cleanup、error、live 和完整 details JSON。
-- agent_read 与 job_read 折叠为 `<stream> <offset>–<nextOffset> / <totalBytes> B`（job_read 有搜索时附匹配数），展开为分页字段加字面输出，不按 Markdown 或代码解析；job_read 的 stderr 字节数单独列为 stderrBytes。
+- agent_read 与 job_read 折叠为 `<stream> <offset>–<nextOffset> / <totalBytes> B`（带 `line` 时附 `lines a-b of N`，截断的默认视图附 `middle omitted`，job_read 有搜索时附匹配数，匹配未读完时为 `N+`），展开为分页字段加字面输出，不按 Markdown 或代码解析；job_read 的 stderr 字节数单独列为 stderrBytes。
 - job_write 折叠为 `sent N B`，关闭输入时附 `stdin closed`；展开为输入（敏感时为 `[sensitive]`）、bytesSent 与 stdinClosed。
 - goal_complete 展开为完成摘要；StructuredOutput 折叠为 `accepted`，展开为提交的 JSON。agent 摘要和 `pending` 里的 ID 可在显示时替换成内存记录中的名称，找不到则显示 ID；job、workflow、模型正文、通知和展开的 read/send 参数保持原 ID。
 

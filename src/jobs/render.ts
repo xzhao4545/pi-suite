@@ -84,7 +84,8 @@ export const getRenderers = toolRenderers<JobArgs, JobDetails & { live: boolean 
 });
 export const readRenderers = toolRenderers<ReadArgs, ReadDetails>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job read', summary: args.id, meta: args.stream ? [args.stream] : [] }),
-  collapsed: data => ({ icon: '', title: 'Job read', summary: `${data.id} · ${data.stream} ${data.offset}–${data.nextOffset} / ${data.totalBytes} B`, meta: data.matches !== undefined ? [`${data.matches} matches`] : [] }),
+  collapsed: data => ({ icon: '', title: 'Job read', summary: `${data.id} · ${data.stream} ${data.offset}–${data.nextOffset} / ${data.totalBytes} B`, meta: [...data.firstLine !== undefined && data.lastLine !== undefined ? [`lines ${data.firstLine}–${data.lastLine}`] : [],
+    ...data.matches !== undefined ? [`${data.matches}${data.endOfStream ? '' : '+'} matches`] : []] }),
   expanded: data => [...readPageFields(data),
     ...data.stderrBytes !== undefined ? [{ label: 'stderrBytes', value: String(data.stderrBytes) }] : [], data.text],
 });

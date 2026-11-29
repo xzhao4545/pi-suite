@@ -2,14 +2,14 @@ import type { ExtensionAPI, ToolDefinition } from '@earendil-works/pi-coding-age
 import { Type } from 'typebox';
 import type { SuiteConfig } from '../runtime/config.ts';
 import { ToolError } from '../runtime/errors.ts';
-import { readBounded, readContinuation, textSource } from '../runtime/read.ts';
+import { pageNote, readBounded, readContinuation, textSource } from '../runtime/read.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import { checkedArguments, LIST_LIMITS, listFields, objectId, paginate, readFields, registerBoundTool, rejectContextWithoutSearch, textResult as text } from '../runtime/tools.ts';
 import type { WaitRegistry } from '../runtime/wait.ts';
 import { childId, generationSchema } from '../tasks/types.ts';
 import { thinkingSchema } from './schema.ts';
 import { questionText } from './questions.ts';
-import { AgentsModule, agentSummary, summaryLine, usageText } from './index.ts';
+import { AgentsModule, agentSummary, resultBody, summaryLine, usageText } from './index.ts';
 import { active, executing, recordWorkspace } from './types.ts';
 import { transcript, transcriptText } from './records.ts';
 import type { AgentScheduler } from './schedules/index.ts';
@@ -109,14 +109,15 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
         nextCursor ? `more: agent_list(${JSON.stringify({ ...params, cursor: nextCursor })})` : undefined], { agents: page.map(agentSummary), nextCursor });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_get', ...getRenderers, label: 'Agent',
-    description: 'Inspect the current run or a specific runId, including pending questions. Set detail:true for model sources, context, usage, and active jobs. Find run IDs with agent_list; read output with agent_read.',
+    description: 'Inspect the current run or a specific runId, including pending questions and, once it has ended, its result (up to 2 KiB; more with agent_read). Set detail:true for model sources, context, usage, and active jobs. Find run IDs with agent_list; read output with agent_read.',
     parameters: getSchema, prepareArguments: checkedArguments(getSchema, queryHint),
     async execute(_id, params, signal, _update, ctx) {
       const scope = agents.scope(ctx), { record, run } = await agents.manager.lookup(params.id, scope, config(), params.runId, signal);
       const lines = [summaryLine(record) + (!agents.manager.visible(record, scope) ? ' · read-only' : ''),
         `model: ${record.model} · thinking: ${record.thinking} · turns ${record.turns ?? 0} · tools ${record.toolUses ?? 0}${record.taskId ? ` · task ${record.taskId} @ ${record.taskGeneration ?? 'unavailable (assignment expired)'}` : ''}`,
         record.activity ? `activity: ${record.activity}` : undefined, record.error,
-        run?.question ? questionText(run) : undefined];
+        run?.question ? questionText(run) : undefined,
+        ...!active(record.state) && record.result ? ['result (untrusted data):', ...resultBody(record)] : []];
       let created: JobSummary[] = [], jobsUnavailable: string | undefined;
       if (params.detail) {
         lines.push(`sources: model ${record.modelSource} · thinking ${record.thinkingSource}`, usageText(record),
@@ -134,7 +135,7 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
         waitingFor: run?.question ? 'parent' : undefined });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_read', ...readRenderers, label: 'Read agent',
-    description: 'Read output without resuming. stream defaults to transcript until the run ends, then result. Pass runId for an earlier run. Byte paging and regex search work like job_read.',
+    description: 'Read output without resuming. stream defaults to transcript until the run ends, then result. Pass runId for an earlier run. Line paging (line, lines; negative line counts from the end), byte offset and regex search work like job_read.',
     parameters: Type.Object({ id, runId: Type.Optional(runId), stream: Type.Optional(Type.Union([Type.Literal('result'), Type.Literal('transcript')])), ...readFields }, { additionalProperties: false }),
     async execute(_id, params, signal, _update, ctx) {
       rejectContextWithoutSearch(params);
@@ -142,7 +143,7 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       const output = stream === 'transcript' ? transcriptText(transcript(record, run)) : [record.error, record.result].filter(Boolean).join('\n');
       const page = await readBounded(textSource(output), params, sanitizeText);
       if (!active(record.state)) agents.consume({ id: record.id, runId: record.runId, state: record.state, summary: summaryLine(record), settled: true });
-      return text([`${summaryLine(record)} · ${stream} bytes ${page.offset}-${page.nextOffset} of ${page.totalBytes}`, page.text,
+      return text([`${summaryLine(record)} · ${stream} bytes ${page.offset}-${page.nextOffset} of ${page.totalBytes}${pageNote(page)}`, page.text,
         page.truncated ? `full: agent_read(${JSON.stringify({ id: record.id, runId: record.runId, stream, ...readContinuation(params, 0) })})` : undefined,
         page.endOfStream ? undefined : `more: agent_read(${JSON.stringify({ id: record.id, runId: record.runId, stream, ...readContinuation(params, page.nextOffset) })})`], { ...page, stream, agent: agentSummary(record) });
     } }, 'initial');

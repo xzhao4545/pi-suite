@@ -61,7 +61,7 @@ assigned 范围只允许对该任务执行 `task_get`，以及 `start`、`done`�
 | `g` | 循环切换组筛选。 |
 | `s` | 循环切换状态筛选：All、Unfinished、Running、Blocked、Completed。 |
 | `/` | 按 ID、标题、说明、阻塞原因或状态筛选。 |
-| Tab | 在列表和详情之间切换。 |
+| Tab | 在列表和详情之间切换。没有实质内容的任务或分组不显示详情栏，也不提示 `Tab details`。 |
 | Enter | 返回对话，并在 Dock 中选中该任务所在的组。 |
 | Esc | 退出搜索或详情，清空筛选，然后关闭。 |
 

@@ -6,7 +6,7 @@
 | --- | --- |
 | `agent_start` | 必填 `prompt`；可选 `type`、`name`（最多 80 字符）、`background`、`model`、`thinking`、`maxTurns`、`taskId`、`taskGeneration`、`inheritContext`、`isolated`。见 [前台与后台](runtime.md#前台后台与转后台)、[任务关联](runtime.md#任务关联)。启用调度时还接受 `schedule`，见 [定时调度](schedules.md)。 |
 | `agent_list` | `state` 为 `active`（默认）、`queued`、`finished` 或 `all`。`active` 不含排队，`finished` 不含活动和排队。`scope` 默认 `session`，也可选 `workspace`。`agentId` 可与两者组合。用 `cursor`、`limit` 分页，默认 10 条、最多 100 条，正文预算约 4 KiB；`more` 保留筛选参数，列表给出每条记录的 `runId`。 |
-| `agent_get` | `id`、可选 `runId` 与 `detail`。查看当前或指定 run，含完整待答问题；`detail:true` 补充来源、上下文、用量和所属活动 job。字段见 [进度与结果通知](progress.md#agent_get-与执行历史)。 |
+| `agent_get` | `id`、可选 `runId` 与 `detail`。查看当前或指定 run，含完整待答问题；run 结束后附结果正文（最多 2 KiB，超出附 `full:` 的 agent_read 入口）；`detail:true` 补充来源、上下文、用量和所属活动 job。字段见 [进度与结果通知](progress.md#agent_get-与执行历史)。 |
 | `agent_read` | `id`、可选 `runId` 和 `stream`。活动或排队时默认 `transcript`，结束后默认 `result`（错误和结果正文）；可显式指定任一流。`offset`、`limitBytes`、`search`、`context` 见 [输出读取](../jobs/index.md#输出读取)。读取 transcript 可查看输入、thinking、工具调用和输出。 |
 | `agent_send` | `id`、`message`。返回 `answered`（答复待答问题）、`steered`（引导执行）、`queued`（暂存消息）或 `resumed`（恢复会话）。仅直接父级可发送，并须符合当前分支的可见范围。 |
 | `agent_stop` | `id`、可选 `runId`。等待停止和清理，返回状态和 `cleanup`。范围、重复调用和清理结果见 [停止与 job 清理](runtime.md#停止与-job-清理)。 |

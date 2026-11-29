@@ -30,10 +30,13 @@ export function agentSummary(record: AgentRecord) {
 export function usageText({ usage }: Pick<AgentRecord, 'usage'>, prefix = 'usage: '): string | undefined {
   return usage && `${prefix}input ${usage.tokens.input} · output ${usage.tokens.output} · cacheRead ${usage.tokens.cacheRead} · cacheWrite ${usage.tokens.cacheWrite} · total ${usage.tokens.total} · cost $${usage.cost.toFixed(6)}`;
 }
-function resultLines(record: AgentRecord, error = record.error): string[] {
-  return [record.error ? usageText(record) : undefined, record.error ? `error: ${error}` : undefined,
-    record.result === undefined ? undefined : boundedText(record.result, 2048),
+/** Final result text, bounded to 2048 bytes, with the agent_read call that returns all of it. */
+export function resultBody(record: AgentRecord): string[] {
+  return [record.result === undefined ? undefined : boundedText(record.result, 2048),
     record.result && Buffer.byteLength(record.result) > 2048 ? `full: agent_read({"id":"${record.id}","runId":"${record.runId}","stream":"result","offset":0})` : undefined].filter(value => value !== undefined);
+}
+function resultLines(record: AgentRecord, error = record.error): string[] {
+  return [record.error ? usageText(record) : undefined, record.error ? `error: ${error}` : undefined, ...resultBody(record)].filter(value => value !== undefined);
 }
 function resultSummary(record: AgentRecord): string { return [summaryLine(record), ...resultLines(record)].join('\n'); }
 function providerErrorMessage(error: string): string {

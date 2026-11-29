@@ -21,7 +21,7 @@ const notices = (branch: SessionEntry[], id: string) => branch
 
 test("wait returns the settlement and consumes it; job_read shows the output", { timeout: 30000 }, async () => {
   let ctx!: ExtensionContext;
-  const h = await host({ root: agentDir(), tools: TOOLS, extend: pi => { pi.on('session_start', (_event, context) => { ctx = context; }); } });
+  const h = await host({ root: agentDir(), tools: [...TOOLS, 'job_get'], extend: pi => { pi.on('session_start', (_event, context) => { ctx = context; }); } });
   let id = "";
   const log = ['from-job', ...Array.from({ length: 80 }, (_, i) => `WARN ${i} 构建完成 ${'x'.repeat(80)}`)];
   try {
@@ -40,6 +40,17 @@ test("wait returns the settlement and consumes it; job_read shows the output", {
       },
     ]);
     await h.session.prompt("Run it"); await h.idle();
+    const got = await h.session.getToolDefinition('job_get')!.execute('get', { id }, new AbortController().signal, undefined, ctx as never);
+    const gotText = got.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+    assert.match(gotText, /output \(untrusted data; more with job_read\):\nstdout:\n[\s\S]*from-job/);
+    const readText = async (params: Record<string, unknown>) => (await h.session.getToolDefinition('job_read')!.execute('line', { id, ...params }, new AbortController().signal, undefined, ctx as never))
+      .content.map(part => part.type === 'text' ? part.text : '').join('\n');
+    const last = await readText({ line: -2 });
+    assert.match(last, /· lines 80-81 of 81\n/); assert.ok(!last.includes('from-job') && last.includes('WARN 79'), 'line -2 reads the last two lines only');
+    const first = await readText({ line: 1, lines: 1 });
+    assert.match(first, /· lines 1-1 of 81\n/); assert.ok(first.includes('from-job') && !first.includes('WARN 0 '));
+    const shifted = await readText({ line: 2, offset: 5, lines: 1 });
+    assert.match(shifted, /· lines 2-2 of 81\n/); assert.ok(shifted.includes('\n0 构建完成') && !shifted.includes('WARN'), 'offset 5 skips "WARN " from the start of line 2');
     let request: Record<string, unknown> = { id, search: '/^WARN/', context: 0, limitBytes: 1024 }, matches = 0;
     for (;;) {
       const result = await h.session.getToolDefinition('job_read')!.execute('continuation', request, new AbortController().signal, undefined, ctx as never);

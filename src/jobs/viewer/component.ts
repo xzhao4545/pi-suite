@@ -137,9 +137,11 @@ export class JobView extends Container {
   private showDetails(): void {
     this.doubleLeft.reset();
     const details = jobViewerDetails(this.job, this.options.live);
+    // Ownership and task-generation metadata are used for validation, not browsing.
+    const {taskGeneration, ownerRuntimeId, ownerSessionId, anchorEntryId, ...savedFields} = this.job;
     const content = detailsContent({rows: [...details.rows,
       this.job.mode === 'pty' && !this.options.source ? [part('Terminal screen unavailable; logs only.', 'meta')] : undefined,
-      null, [part('All saved fields:', 'label')], JSON.stringify(this.job, null, 2),
+      null, [part('All saved fields:', 'label')], JSON.stringify(savedFields, null, 2),
     ]}, this.theme);
     this.details = new DetailsView(this.tui, () => 'Job details', content, () => {
       this.details?.dispose(); this.details = undefined;

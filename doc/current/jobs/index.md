@@ -183,8 +183,8 @@ job_list 的 session 范围、/jobs 的 This session 范围和状态栏活动数
 | --- | --- |
 | job_start | command 或 agent（二选一）、mode?（pipe 默认，或 pty）、name?（≤80 字符）、cwd?（相对会话 cwd 解析）、timeoutMs?（1–86400000，省略不限时，到期结算为 timed_out）、taskId?、taskGeneration?、attach?、monitor?、handsFree?。command 为 1–32768 字符。检查参数后直接启动，返回首行与 `timeout Nms`（如设置）。agent 见 [CLI 预设与直接启动](launch.md)；monitor 见 [monitor](#monitor)，file-watch 不能传 command 或 agent；handsFree 仅用于 PTY，见 [PTY 监督与委派](hands-free.md) |
 | job_list | state?（active 默认、finished、all）、scope?（session 默认、workspace）、cursor?、limit?（默认 10，最大 100）。按约 4 KiB 正文预算在记录边界分页，名称超过 200 字节时缩略。只读历史、unsettled 和 error 在行尾标注 |
-| job_get | id、detail?。默认返回首行、显示名、命令前 256 字节、cleanup 与任务引用、error；命令更长时附 detail 入口。detail:true 返回名称、cwd、mode、状态、运行时长、完整命令、时间、退出、timeoutMs、监督统计、cleanup、error、任务和 creator。本进程没有控制句柄时标注 read-only history |
-| job_read | id、stream?、offset?、limitBytes?、search?、context?。pipe 的流为 stdout（默认）、stderr、input，PTY 为 output（默认）、input；带 monitor 的 job 另有 events；其他组合返回 UNSUPPORTED_STREAM。读取规则见 [输出读取](#输出读取) |
+| job_get | id、detail?。默认返回首行、显示名、命令前 256 字节、cleanup 与任务引用、error，job 结算后附保存的 outputPreview；命令更长时附 detail 入口。detail:true 返回名称、cwd、mode、状态、运行时长、完整命令、时间、退出、timeoutMs、监督统计、cleanup、error、任务和 creator。本进程没有控制句柄时标注 read-only history |
+| job_read | id、stream?、line?、lines?、offset?、limitBytes?、search?、context?。pipe 的流为 stdout（默认）、stderr、input，PTY 为 output（默认）、input；带 monitor 的 job 另有 events；其他组合返回 UNSUPPORTED_STREAM。读取规则见 [输出读取](#输出读取) |
 | job_write | id，加 input、keys、paste 中至多一个；submit 和 endInput 可以单独发送。三者都不给且没有 submit/endInput 时返回 INVALID_ARGS。submit 追加回车（PTY 为 `\r`，pipe 为 `\n`）；keys 仅 PTY；paste 在 PTY 中使用 bracketed paste，在 pipe 中原样写入；endInput 仅 pipe，关闭 stdin（PTY 改用 keys `["ctrl+d"]`）；sensitive 不保存正文。job 不是 running 时返回 NOT_RUNNING，用户接管终端时返回 USER_CONTROL |
 | job_stop | id。返回 requested、state、cleanup 和 affected；正文说明已确认停止、清理 pending/unconfirmed，或已结算未发送停止 |
 | wait | 共享工具，参数见 [模型工具契约](../runtime/tools.md#共享参数与返回)。job 的结算、monitor 事件和 hands-free 更新（包括被等待 job 自身的）都会使 wait 提前返回。其他提前返回原因：当前会话可见的其他对象结算（列在 also 下并撤销其通知）、直接 child 提问、用户插话（steer）。details.reason 为 condition、question、event、other、user 或 timeout |
@@ -263,7 +263,7 @@ job 结算后，满足下列条件时经共享 Notifications 投递一次结果�
 - 解绑会话时撤销本绑定排队的通知；新的绑定重新排队尚未送达的项。
 - 浏览 /jobs 或终端视图期间暂缓通知，关闭后合并送达。
 
-outputPreview 在终态发布前生成，最多 2 KiB：pipe 的 stdout 与 stderr 各占一半，PTY 使用已隐藏密码回显的 output 可见文本。
+outputPreview 在终态发布前生成，最多 2 KiB：pipe 成功时以 stdout 为主，失败、带信号或被停止时以 stderr 为主，另一路最多 512 字节，主路取剩余预算，某一路为空时不浪费；`wait` 返回终态 job 和 `job_get` 直接附带该预览，PTY 使用已隐藏密码回显的 output 可见文本。
 
 ## monitor
 

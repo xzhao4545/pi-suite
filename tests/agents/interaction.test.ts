@@ -154,6 +154,9 @@ test('actual child any/all waits preserve pending runs and an unrelated direct q
     assert.match(output(await h.invoke('agent_read', { id: question.record.id, stream: 'transcript' })), /QUESTION_FOR_PARENT/);
     await h.invoke('agent_send', { id: question.record.id, message: 'yes' }); await question.done.promise;
     assert.equal(question.record.state, 'completed');
+    const finished = output(await h.invoke('agent_get', { id: question.record.id }));
+    assert.match(finished, /result \(untrusted data\):\nquestion answered/);
+    assert.equal(finished.split('question answered').length, 2, 'the result appears once');
     gates.get('TARGET')!.resolve(); await target.done.promise;
     parentRelease.resolve(); await parent; await h.idle();
     assert.equal(h.notices().length, 0, 'wait consumes the returned question before boundary notification');

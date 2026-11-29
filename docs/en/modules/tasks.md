@@ -61,7 +61,7 @@ Assigned scope only allows `task_get` and the `start`, `done`, `block` and `unbl
 | `g` | Cycle the group filter. |
 | `s` | Cycle the state filter: All, Unfinished, Running, Blocked, Completed. |
 | `/` | Filter by ID, title, description, blocked reason or state. |
-| Tab | Move between the list and the details. |
+| Tab | Move between the list and the details. A task or group with no substantive content shows no details pane and no `Tab details` hint. |
 | Enter | Return to the conversation with the task's group selected in the Dock. |
 | Esc | Leave search or details, clear the filter, then close. |
 

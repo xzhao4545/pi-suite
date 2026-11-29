@@ -21,8 +21,8 @@ Jobs are grouped by workspace: the Git top-level directory of the job's cwd, or 
 | --- | --- |
 | `job_start` | `command` or `agent` (a [CLI preset](cli-and-hands-free.md#cli-presets)), `mode?`, `name?`, `cwd?`, `timeoutMs?` (no limit by default), `taskId?` with `taskGeneration?`, `attach?`, `monitor?`, `handsFree?`. Returns the job ID at once. Do not add `&` or `nohup`. |
 | `job_list` | `state?` (`active` default, `finished`, `all`), `scope?` (`session` default, `workspace`), `cursor?`, `limit?` (default 10, max 100). |
-| `job_get` | `id`, `detail?`. `detail: true` adds the full command, cwd, timing, ownership and supervision settings. |
-| `job_read` | `id`, `stream?`, `offset?`, `limitBytes?`, `search?`, `context?`. Pipe streams: `stdout` (default), `stderr`, `input`. PTY streams: `output` (default), `input`. Jobs with a monitor also have `events`. See [Reading output](../../concepts.md#reading-output). |
+| `job_get` | `id`, `detail?`. Once the job has settled it also shows the saved output preview. `detail: true` adds the full command, cwd, timing, ownership and supervision settings. |
+| `job_read` | `id`, `stream?`, `line?`, `lines?`, `offset?`, `limitBytes?`, `search?`, `context?`. Pipe streams: `stdout` (default), `stderr`, `input`. PTY streams: `output` (default), `input`. Jobs with a monitor also have `events`. See [Reading output](../../concepts.md#reading-output). |
 | `job_write` | `id` and exactly one of `input`, `keys` (named keys such as `enter`, `up`, `ctrl+c`; PTY only) or `paste`. `submit` appends Enter. `sensitive` keeps the text out of the input log. `endInput` closes pipe stdin. `submit` or `endInput` may also be sent alone, without text. |
 | `job_stop` | `id`. Returns the real result: `requested`, `cleanup` and `affected`. |
 

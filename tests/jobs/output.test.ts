@@ -42,3 +42,21 @@ process.stdin.once('data',()=>{process.stdout.write('accepted\n');process.exit(0
     assert.equal(stopped.job.state, 'stopped'); assert.match(stopped.job.outputPreview!, /stop-output/);
   } finally { await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
 });
+
+test('a failed pipe job previews stderr first within the same 2048 bytes; a successful one previews stdout', {timeout: 20000}, async () => {
+  const root = agentDir(), jobs = manager(root);
+  try {
+    const failing = await jobs.start({...owner, cwd: root, command: 'echo out-ok; for i in $(seq 1 120); do echo "err line $i padding padding padding" >&2; done; exit 1'}, testShell());
+    const failed = await jobs.wait(failing.id), preview = failed.outputPreview!;
+    assert.equal(failed.state, 'failed'); assert.ok(Buffer.byteLength(preview) <= 2048);
+    const errBytes = Buffer.byteLength(preview.slice(preview.indexOf('stderr:')));
+    assert.ok(errBytes > 1100, `stderr led with ${errBytes} bytes`); assert.match(preview, /out-ok/); assert.match(preview, /err line 120/);
+    const passing = await jobs.start({...owner, cwd: root, command: 'echo err-note >&2; for i in $(seq 1 120); do echo "out line $i padding padding padding"; done'}, testShell());
+    const done = await jobs.wait(passing.id), text = done.outputPreview!;
+    assert.equal(done.state, 'completed'); assert.ok(Buffer.byteLength(text) <= 2048);
+    const outBytes = Buffer.byteLength(text.slice(text.indexOf('stdout:'), text.indexOf('stderr:')));
+    assert.ok(outBytes > 1100, `stdout led with ${outBytes} bytes`); assert.match(text, /err-note/); assert.match(text, /out line 120/);
+    const quiet = await jobs.start({...owner, cwd: root, command: 'echo only-out'}, testShell());
+    assert.equal((await jobs.wait(quiet.id)).outputPreview, 'stdout:\nonly-out\n');
+  } finally { await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
+});

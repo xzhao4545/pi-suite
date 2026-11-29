@@ -13,7 +13,7 @@ import { controlRows, cycle, divider, displayText, emptyRow, focusLabel, keyHint
 export type { BrowseChoice, BrowseControl, BrowseSelection } from './browser-chrome.ts';
 import { detailsContent, type StructuredDetails } from './structured-details.ts';
 
-export interface BrowseItem extends SelectItem { search?: string; status?: string; display?: DisplayText; details?: () => string | StructuredDetails | Component }
+export interface BrowseItem extends SelectItem { search?: string; status?: string; display?: DisplayText; details?: () => string | StructuredDetails | Component | undefined }
 export type BrowseLayout = Omit<SelectListLayoutOptions, 'truncatePrimary'> & {
   truncatePrimary?: (context: Parameters<NonNullable<SelectListLayoutOptions['truncatePrimary']>>[0] & {theme?: Theme}) => string;
 };
@@ -46,6 +46,8 @@ export interface BrowseOptions {
   selection?: (item: BrowseItem) => BrowseSelection;
   navigation?: ViewerNavigation;
   layout?: BrowseLayout;
+  /** Use a full-width list and hide the Details shortcut when selection has no reader. */
+  optionalDetails?: boolean;
 }
 
 /** A shared native list owns selection identities; details never become another data source. */
@@ -142,9 +144,9 @@ export class BrowserView extends Container {
     // A confirmation belongs to one record. Moving selection cannot stop the next one.
     if (value !== this.actionOwner) { this.bar.disarm(); this.actionOwner = value; }
     const item = this.items.find(item => item.value === value);
-    if (!item?.details) { this.reader = undefined; return; }
+    const details = item?.details?.();
+    if (!item || details === undefined) { this.reader = undefined; return; }
     // Each identity retains its own search and scroll when another row or action is opened.
-    const details = item.details();
     const content = typeof details === 'string' ? new Text(sanitizeText(details), 0, 0)
       : 'rows' in details ? detailsContent(details, this.theme) : details;
     this.reader = this.options.state.readers.get(item.value);
@@ -169,6 +171,7 @@ export class BrowserView extends Container {
     const { pages } = this.options;
     return !pages || pages.items()[0]?.value === pages.selected();
   }
+  private showDetailsPane(): boolean { return !this.options.optionalDetails || this.reader !== undefined; }
   private navigation(): string {
     const hint = (key: string, action: string) => keyHint(key, action, this.theme);
     if (this.focus === 'filter') return `Type to filter · ${hint('↑↓', 'select')} · ${hint('Enter', 'keep')} · ${hint('Esc', 'clear')}`;
@@ -179,7 +182,8 @@ export class BrowserView extends Container {
       hint('Tab/Esc', 'list'), hint('↑↓ PgUp PgDn', 'scroll'), hint('/', 'search'), hint('n/N', 'next')].join(' · ');
     return [...close, hint('Esc', this.options.state.query ? 'clear filter' : this.options.navigation ? 'back' : 'close'),
       ...pages ? [hint(`1-${Math.min(9, pages.items().length)} / ${firstPage ? '→' : '← →'} / [ ]`, 'page')] : [],
-      ...controls.map(control => hint(control.key, control.label.toLowerCase())), hint('/', 'filter'), hint('Tab', 'details')].join(' · ');
+      ...controls.map(control => hint(control.key, control.label.toLowerCase())), hint('/', 'filter'),
+      ...this.showDetailsPane() ? [hint('Tab', 'details')] : []].join(' · ');
   }
   private help(): string {
     const confirmation = this.bar.hint(this.theme);
@@ -203,21 +207,21 @@ export class BrowserView extends Container {
       ? this.composer.renderRows(width, Math.max(1, total - headerRows - 5)) : [];
     const footerRows = composerRows.length || 1;
     const height = Math.max(0, total - headerRows - footerRows - 3);
-    const wide = width >= 80;
-    this.leftWidth = wide ? Math.min(52, Math.floor(width * 0.45)) : width;
-    const listHeight = wide ? height : this.reader ? Math.min(height, this.focus === 'details' ? 2 : Math.max(2, Math.floor(height / 2))) : height;
+    const split = width >= 80 && this.showDetailsPane();
+    this.leftWidth = split ? Math.min(52, Math.floor(width * 0.45)) : width;
+    const listHeight = split ? height : this.reader ? Math.min(height, this.focus === 'details' ? 2 : Math.max(2, Math.floor(height / 2))) : height;
     this.visibleRows = Math.max(1, listHeight - 1);
     this.update();
     const listLines = readingWindow([paneHeading('List', this.leftWidth, this.active('list'), this.theme),
       ...this.items.length ? this.list.render(this.leftWidth) : [this.empty()]], listHeight);
-    const detailsHeight = wide ? height : height - listHeight;
-    const detailsWidth = wide ? width - this.leftWidth - 3 : width;
+    const detailsHeight = split ? height : height - listHeight;
+    const detailsWidth = split ? width - this.leftWidth - 3 : width;
     const detailBody = this.reader?.viewport(detailsWidth, Math.max(0, detailsHeight - 1), () => this.tui.requestRender()) ?? [];
     const detailLines = readingWindow([this.reader ? readerHeading('Details', this.reader.position, this.reader.hasNewOutput, detailsWidth, this.theme, this.active('details'))
       : paneHeading('Details', detailsWidth, false, this.theme), ...detailBody], detailsHeight);
     // HStack combines already-bounded native list/reader output. It does not measure
     // a live ScrollView twice at different widths or maintain another scroll offset.
-    const body = wide ? new HStack([
+    const body = split ? new HStack([
       {component: readingText(() => listLines), basis: this.leftWidth, shrink: 0},
       {component: readingText(() => readingWindow([], height).map(() => divider(' │ ', this.theme))), basis: 3, shrink: 0},
       {component: readingText(() => detailLines), basis: detailsWidth, shrink: 0},

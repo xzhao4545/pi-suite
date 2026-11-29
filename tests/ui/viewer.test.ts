@@ -6,7 +6,7 @@ import { CURSOR_MARKER, KeybindingsManager, TUI_KEYBINDINGS, Text, visibleWidth 
 import { BrowserView, browseState } from '../../src/ui/browser.ts';
 import { DetailsView } from '../../src/ui/details.ts';
 import { detailsContent, outputRow, readingDetailsContent, section } from '../../src/ui/structured-details.ts';
-import { jobDetail, jobDetailView } from '../../src/jobs/query.ts';
+import { jobDetail, jobViewerDetails } from '../../src/jobs/query.ts';
 import type { JobSummary } from '../../src/jobs/types.ts';
 import { readingRows } from '../../src/ui/reading.ts';
 import { DoubleLeft, ViewerNavigation } from '../../src/ui/viewer/navigation.ts';
@@ -25,23 +25,30 @@ function activeTheme(): Theme {
 const plain = (lines: readonly string[]) => stripVTControlCharacters(lines.join('\n'));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-test('structured job details retain plain text after stripping theme colors', () => {
+test('job viewer details format duration and output without changing the tool receipt', () => {
   const job: JobSummary = {schemaVersion: 1, id: 'job_00000001', workspace: {root: '/work', key: '/work', hash: 'work'},
     ownerRuntimeId: 'runtime', ownerSessionId: 'session', anchorEntryId: null, name: `${'a'.repeat(80)} ${'b'.repeat(80)}`, cwd: '/work',
     mode: 'pipe', state: 'failed', command: 'echo "**literal**"\n  echo next', createdAt: '2025-01-01T00:00:00.000Z',
-    elapsedMs: 2500, exitCode: 1, cleanup: {state: 'not_required', scope: [], rootExited: true},
-    error: 'first line\nsecond line', taskId: '1.2', taskGeneration: 'generation'};
-  const legacy = [`name: ${job.name}`, 'cwd: /work', 'mode: pipe', 'state: failed', 'runtime: 2.5s', `command: ${job.command}`,
-    `created ${job.createdAt}`, 'exit: 1', 'cleanup: not_required', `error: ${job.error}`, 'task: 1.2 · source generation: generation'];
-  assert.deepEqual(jobDetail(job, true), legacy);
-  const grouped = [...legacy.slice(0, 5), '', legacy[5], '', ...legacy.slice(6, 9), '', legacy[9], '', legacy[10]].join('\n');
-  const view = detailsContent(jobDetailView(job, true), activeTheme());
-  const plainView = new Text(grouped, 0, 0);
+    startedAt: '2025-01-01T00:00:01.000Z', endedAt: '2025-01-01T00:01:49.000Z', timeoutMs: 120000,
+    elapsedMs: 108000, exitCode: 1, cleanup: {state: 'not_required', scope: [], rootExited: true},
+    error: 'first line\nsecond line', taskId: '1.2', taskGeneration: 'initial:fixture', outputPreview: 'stdout:\n**saved output**'};
+  assert.deepEqual(jobDetail(job, true), [`name: ${job.name}`, 'cwd: /work', 'mode: pipe', 'state: failed', 'runtime: 108.0s', `command: ${job.command}`,
+    `created ${job.createdAt} · started ${job.startedAt} · ended ${job.endedAt}`, 'exit: 1', 'timeoutMs: 120000',
+    'cleanup: not_required', `error: ${job.error}`, 'task: 1.2 · source generation: initial:fixture']);
+  const expected = [`ID: ${job.id}`, `Name: ${job.name}`, 'CWD: /work', 'Mode: pipe', 'State: failed', 'Runtime: 1m48s', '',
+    `Command: ${job.command}`, '', `Created: ${job.createdAt}`, `Started: ${job.startedAt}`, `Ended: ${job.endedAt}`,
+    'Exit: 1', 'Timeout: 120000ms', 'Cleanup: not_required', '', `Error: ${job.error}`, '', 'Task: 1.2', '', '── Output: ──', job.outputPreview].join('\n');
+  const view = detailsContent(jobViewerDetails(job), activeTheme());
+  const plainView = new Text(expected, 0, 0);
   for (const width of [18, 40, 120]) {
     const lines = view.render(width);
     assert.notEqual(lines.join('\n'), plain(lines));
     assert.equal(plain(lines), plainView.render(width).join('\n'));
+    assert.doesNotMatch(plain(lines), /generation|initial:/i);
   }
+  const beforeStart = plain(detailsContent(jobViewerDetails({...job, elapsedMs: undefined, outputPreview: undefined})).render(120));
+  assert.match(beforeStart, /^Runtime: not started *$/m);
+  assert.doesNotMatch(beforeStart, /Output:/);
 });
 
 test('plain detail output stays literal and strips terminal controls when expanded', () => {

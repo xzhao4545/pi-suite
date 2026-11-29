@@ -72,7 +72,8 @@ Several tools take a millisecond timeout, and each one controls something differ
 `job_read` and `agent_read` share one reader:
 
 - `limitBytes` defaults to 4096 and is capped at 65536.
-- Without `offset`, a long output is summarized as head, error-like lines and tail. The skipped byte ranges are reported so you can fetch them.
+- `line` reads by line and is the preferred way to page: it counts from 1, and a negative value counts from the end (`-50` is the last 50 lines). `lines` limits how many lines are read. `offset` then moves forward in raw bytes from the start of that line. Lines are the newline-separated lines of the raw log. If a negative `line` does not fit `limitBytes`, the newest lines are kept. The header shows `lines a-b of N`; N is omitted for logs over 64 MiB.
+- Without `line` or `offset`, a long output is summarized as head, error-like lines and tail. The skipped byte ranges are reported so you can fetch them.
 - `offset` reads raw bytes and returns `nextOffset`, which always lands on a UTF-8 character boundary. Continue with the returned value. While a job is still writing, the end of its log may be an incomplete character; `nextOffset` then stops before it until the rest arrives.
 - `search` takes a JavaScript regular expression, either `/re/flags` or a bare pattern matched case-insensitively. `context` sets the number of surrounding lines (default 2).
 

@@ -29,7 +29,8 @@ test('task dock and live browser share committed status; important children keep
   const view = new TaskBrowserView(tui, () => tasks.current(ctx), () => {}, undefined, 'all', refresh => tasks.subscribe(ctx, refresh));
   try {
     const empty = view.render(120).map(stripVTControlCharacters);
-    for (const hint of ['g group', 's state', '/ filter', 'Tab details', 'Esc close']) assert.ok(empty.at(-3)!.includes(hint));
+    for (const hint of ['g group', 's state', '/ filter', 'Esc close']) assert.ok(empty.at(-3)!.includes(hint));
+    assert.doesNotMatch(empty.join('\n'), /Details|Tab details/);
     assert.match(empty.at(-2)!, /No tasks · press s for Unfinished/);
     await tasks.edit(ctx, [{ op: 'add', title: '中文长标题'.repeat(30), children: ['执行'.repeat(40), '验收'] },
       {op: 'add', title: 'Blocked group', children: ['blocked execution']}, {op: 'add', title: 'Future group', children: ['future execution']}], tasks.current(ctx).generation);
@@ -47,13 +48,30 @@ test('task dock and live browser share committed status; important children keep
       const lines = view.render(width);
       assert.ok(lines.length <= Math.floor(24 * 0.8)); assert.ok(lines.every(line => visibleWidth(line) <= width));
     }
-    view.handleInput('/'); view.handleInput('1.1'); view.handleInput('\r'); view.render(120);
+    const browser = (width = 120) => view.render(width).map(stripVTControlCharacters).join('\n');
+    assert.match(browser(), /^ {2}│ {4}⟳ 1\.1 /m);
+    assert.match(browser(), /^→ ├─ ⟳ 1 .* 0\/2 *$/m, 'a long group title leaves room for progress');
+    assert.doesNotMatch(browser(), /Details|Tab details/, 'a group with only progress has no details');
+
+    view.handleInput('/'); view.handleInput('2.1'); view.handleInput('\r');
+    assert.match(browser(80), /Tab details/);
+    view.handleInput('\t');
+    const details = browser(80);
+    assert.match(details, /▸ Details/);
+    assert.match(details, /Blocked reason: waiting for server/);
+    assert.doesNotMatch(details, /\bparent 2\b|\bID:/);
+    view.handleInput('\t'); view.handleInput('\x1b'); // Return to the list and clear the filter.
+
+    view.handleInput('/'); view.handleInput('1.1'); view.handleInput('\r');
     assert.match(view.getSelectedItem()!.value, /:1\.1$/);
-    view.handleInput('\t'); // details focus
+    view.handleInput('\t');
+    const filtered = browser();
+    assert.match(filtered, /^→ {6}⟳ 1\.1 /m, 'without its parent, a child keeps indentation but no connector');
+    assert.doesNotMatch(filtered, /Details|Tab details/, 'a task without detail content has no pane or focus stop');
     const selected = view.getSelectedItem()?.value;
     await tasks.edit(ctx, [{ op: 'done', id: '1.1' }, {op: 'done', id: '1.2'}], tasks.current(ctx).generation);
     assert.equal(view.getSelectedItem()?.value, selected);
-    assert.match(view.render(120).join('\n'), /done/);
+    assert.match(browser(), /☑ 1\.1 /);
     t.mock.timers.tick(5001);
     assert.equal(rows().some(row => row.id === 'task:1'), false);
     assert.ok(dock.render(80).some(row => row.includes('1 completed groups')));

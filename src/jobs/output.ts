@@ -42,13 +42,24 @@ export async function readJobLog(manager: Pick<JobReader, 'logPath'>, job: JobSu
   } finally { await source.close(); }
 }
 
-/** Collected before publishing the terminal state, so one boundary gets the complete notice. */
+const PREVIEW_BYTES = 2048, PREVIEW_SECONDARY = 512, PREVIEW_LABEL = 16;
+/**
+ * Collected before publishing the terminal state, so one boundary gets the complete notice.
+ * A failed, signalled or stopped pipe job leads with stderr, otherwise stdout leads. The other
+ * stream gets a small share and the leader takes what it leaves, so one empty stream wastes nothing.
+ */
 export async function outputPreview(manager: Pick<JobReader, 'logPath'>, job: JobSummary): Promise<string> {
-  const streams: Stream[] = job.mode === 'pty' ? ['output'] : ['stdout', 'stderr'];
-  const parts: string[] = [];
-  for (const stream of streams) {
-    const page = await readJobLog(manager, job, stream, {limitBytes: Math.floor(2048 / streams.length)});
-    if (page.text.trim()) parts.push(`${stream}:\n${page.text}`);
+  if (job.mode === 'pty') {
+    const page = await readJobLog(manager, job, 'output', {limitBytes: PREVIEW_BYTES});
+    return boundedText(page.text.trim() ? `output:\n${page.text}` : '', PREVIEW_BYTES);
   }
-  return boundedText(parts.join('\n'), 2048);
+  const failed = job.exitCode !== 0 || !!job.signal || !!job.stopReason;
+  const [lead, other]: Stream[] = failed ? ['stderr', 'stdout'] : ['stdout', 'stderr'];
+  const second = await readJobLog(manager, job, other, {limitBytes: PREVIEW_SECONDARY});
+  const secondText = second.text.trim() ? `${other}:\n${second.text}` : undefined;
+  const room = PREVIEW_BYTES - (secondText === undefined ? 0 : Buffer.byteLength(secondText) + 1) - PREVIEW_LABEL;
+  const first = await readJobLog(manager, job, lead, {limitBytes: Math.max(PREVIEW_SECONDARY, room)});
+  const firstText = first.text.trim() ? `${lead}:\n${first.text}` : undefined;
+  const ordered = lead === 'stdout' ? [firstText, secondText] : [secondText, firstText];
+  return boundedText(ordered.filter(part => part !== undefined).join('\n'), PREVIEW_BYTES);
 }

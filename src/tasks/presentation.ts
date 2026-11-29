@@ -2,6 +2,7 @@ import type { Theme } from '@earendil-works/pi-coding-agent';
 import type { DerivedChange, EditReceipt, EditResult, TaskView } from './types.ts';
 import { taskTitle } from './query.ts';
 import { sanitizeText } from '../runtime/text.ts';
+import { executionRow } from '../ui/dock/line.ts';
 
 export const taskIcon = (state: string): string => ({ doing: '⟳', blocked: '⚠', done: '☑' })[state] ?? '☐';
 // Reuse the Dock heading's accent for pending work across every task view.
@@ -11,6 +12,10 @@ export function taskRow(task: Pick<TaskView, 'id' | 'title' | 'parentId' | 'stat
   const text = `${taskIcon(task.status)} ${taskHeading(task)}`;
   return taskStyle(task, text, theme);
 }
+/** Reserve progress at the actual SelectList width, including in a split pane. */
+export const taskBrowserRow = (label: string, task: TaskView, width: number): string =>
+  executionRow(label, task.progress ? `${task.progress.done}/${task.progress.total}` : '', undefined, width);
+
 /** Apply trusted theme styling after readers have sanitized/truncated task data. */
 export function taskStyle(task: Pick<TaskView, 'status'>, text: string, theme?: Theme): string {
   if (!theme) return text;

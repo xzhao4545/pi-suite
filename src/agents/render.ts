@@ -74,7 +74,8 @@ export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details &
 });
 export const readRenderers = toolRenderers<Args & { stream?: string }, Details & ReadPage & { stream: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent read', summary: agentDisplayName(args.id, args.runId), meta: args.stream ? [args.stream] : [] }),
-  collapsed: data => ({ icon: '', title: data.agent.name, summary: `read · ${data.stream} ${data.offset}–${data.nextOffset} / ${data.totalBytes} B` }),
+  collapsed: data => ({ icon: '', title: data.agent.name, summary: `read · ${data.stream} ${data.offset}–${data.nextOffset} / ${data.totalBytes} B`,
+    meta: data.firstLine !== undefined && data.lastLine !== undefined ? [`lines ${data.firstLine}–${data.lastLine}`] : [] }),
   expanded: data => [...readPageFields(data), data.text], // Transcript and log text are literal, never Markdown or inferred code.
 });
 export const sendRenderers = toolRenderers<Args, Details & { action: string }>({

@@ -41,6 +41,11 @@ export function heightBudget(rows: number, maxRows = 12, statusRow = false): num
   return Math.max(0, Math.min(maxRows, Math.floor(rows / 2) - 1 - 3 - 2 - Number(statusRow)));
 }
 
+/** Share tree glyphs without making each caller use the same ancestry or width policy. */
+export function treePrefix(kind: 'root' | 'child' | 'indent'): string {
+  return kind === 'root' ? '├─ ' : kind === 'child' ? '│    ' : '     ';
+}
+
 export class Dock implements Component {
   private sources = new Map<string, DockSource>();
   private tui?: TUI;
@@ -197,7 +202,7 @@ export class Dock implements Component {
       ...shown.map((row, index) => {
         const selected = row.id === selectedId;
         // Selection decorates the laid-out row; ancestry and suffix budgets never depend on focus.
-        const prefix = tree ? branch(row.parentId ? '│    ' : '├─ ', index) : '';
+        const prefix = tree ? branch(treePrefix(row.parentId ? 'child' : 'root'), index) : '';
         const text = row.id.startsWith('overflow:') ? this.color('muted', this.row(row, Math.max(0, width - visibleWidth(prefix))))
           : this.row(row, Math.max(0, width - visibleWidth(prefix)));
         return selected ? selectedRow(prefix + text, width, this.theme, true, '') : prefix + text;

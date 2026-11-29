@@ -36,7 +36,7 @@ Top-level sessions are saved to disk by default (`agents.persistSessions`). The 
 | --- | --- |
 | `agent_start` | `prompt`, `type?`, `name?`, `background?`, `model?`, `thinking?`, `maxTurns?`, `taskId?` with `taskGeneration?`, `inheritContext?`, `isolated?`, `schedule?`. |
 | `agent_list` | `state?` (`active` default, `queued`, `finished`, `all`), `scope?` (`session` default, `workspace`), `agentId?`, `cursor?`, `limit?` (default 10, max 100). |
-| `agent_get` | `id`, `runId?`, `detail?`. Shows state, activity, model, thinking, task and any pending question. `detail: true` adds sources, context use, token usage and active jobs. |
+| `agent_get` | `id`, `runId?`, `detail?`. Shows state, activity, model, thinking, task and any pending question; once the run has ended, also its result (up to 2 KiB, the rest with `agent_read`). `detail: true` adds sources, context use, token usage and active jobs. |
 | `agent_read` | `id`, `runId?`, `stream?` (`transcript` while active, `result` once settled), and the [shared reading parameters](../../concepts.md#reading-output). |
 | `agent_send` | `id`, `message`. Returns `answered`, `steered`, `queued` or `resumed`. Only the direct parent can send. |
 | `agent_stop` | `id`, `runId?`. Stops the run subtree and its jobs. |

@@ -7,13 +7,18 @@ import { ToolError } from './errors.ts';
  * only changes the returned text.
  */
 export type ReadSource = { size: number; read(offset: number, length: number): Promise<Buffer>; close(): Promise<void> };
-export type ReadRequest = { offset?: number; limitBytes?: number; search?: string; context?: number };
+export type ReadRequest = { offset?: number; limitBytes?: number; search?: string; context?: number; line?: number; lines?: number };
 export type ReadPage = {
   text: string; offset: number; nextOffset: number; totalBytes: number; endOfStream: boolean;
   truncated?: { head: [number, number]; keys: [number, number][]; tail: [number, number]; omittedBytes: number; keyLines: number };
   matches?: number;
+  /** Line numbers of the raw log (newline-separated); the total is unknown beyond READ_LIMITS.lineCountBytes. */
+  firstLine?: number; lastLine?: number; totalLines?: number;
+  /** Search line numbers count from the start offset because the lines before it were not counted. */
+  relativeLines?: boolean;
 };
-export const READ_LIMITS = { defaultBytes: 4096, maxBytes: 65536, maxMatches: 50, defaultContext: 2, maxContext: 20, chunk: 65536 };
+export const READ_LIMITS = { defaultBytes: 4096, maxBytes: 65536, maxMatches: 50, defaultContext: 2, maxContext: 20, chunk: 65536,
+  maxLines: 2000, lineCountBytes: 64 << 20 };
 // Lines worth surfacing from an omitted middle section; matched case-insensitively.
 const KEY_LINE = /\b(error|errors|fail(?:ed|ure|s)?|fatal|exception|traceback|panic|denied|not found|warn(?:ing)?|exit code|segmentation fault|assert(?:ion)?)\b/i;
 
@@ -70,6 +75,100 @@ export function compileSearch(search: string): RegExp {
   catch (error) { throw new ToolError('INVALID_ARGS', `Invalid search pattern: ${error instanceof Error ? error.message : String(error)}. Check the regex and flags.`); }
 }
 
+/** Newlines in a buffer. */
+function newlinesIn(buffer: Buffer): number {
+  let count = 0;
+  for (let index = buffer.indexOf(10); index >= 0; index = buffer.indexOf(10, index + 1)) count++;
+  return count;
+}
+/** Newlines in [from, to) of the raw log. */
+async function countNewlines(source: ReadSource, from: number, to: number): Promise<number> {
+  let count = 0;
+  for (let position = from; position < to;) {
+    const chunk = await source.read(position, Math.min(READ_LIMITS.chunk, to - position));
+    if (!chunk.length) break;
+    count += newlinesIn(chunk); position += chunk.length;
+  }
+  return count;
+}
+/** Position just after the count-th newline at or after from; the log size when there are fewer. */
+async function skipLines(source: ReadSource, from: number, count: number): Promise<number> {
+  if (count <= 0) return from;
+  let remaining = count;
+  for (let position = from; position < source.size;) {
+    const chunk = await source.read(position, Math.min(READ_LIMITS.chunk, source.size - position));
+    if (!chunk.length) break;
+    for (let index = chunk.indexOf(10); index >= 0; index = chunk.indexOf(10, index + 1)) {
+      if (--remaining === 0) return position + index + 1;
+    }
+    position += chunk.length;
+  }
+  return source.size;
+}
+/** Start of the last count lines; a final newline ends the last line instead of opening an empty one. */
+async function lastLinesStart(source: ReadSource, count: number): Promise<number> {
+  let end = source.size;
+  if (end > 0 && (await source.read(end - 1, 1))[0] === 10) end--;
+  for (let remaining = count; end > 0;) {
+    const from = Math.max(0, end - READ_LIMITS.chunk), chunk = await source.read(from, end - from);
+    if (!chunk.length) break;
+    for (let index = chunk.lastIndexOf(10); index >= 0; index = index > 0 ? chunk.lastIndexOf(10, index - 1) : -1) {
+      if (--remaining === 0) return from + index + 1;
+    }
+    end = from;
+  }
+  return 0;
+}
+/** Total lines of the raw log, unknown beyond READ_LIMITS.lineCountBytes. */
+async function totalLines(source: ReadSource): Promise<number | undefined> {
+  if (source.size > READ_LIMITS.lineCountBytes) return undefined;
+  if (!source.size) return 0;
+  const last = await source.read(source.size - 1, 1);
+  return await countNewlines(source, 0, source.size) + (last[0] === 10 ? 0 : 1);
+}
+/**
+ * Read by line: line counts from 1, or from the end when negative. offset then moves forward from the
+ * start of that line in raw bytes. Lines are the newline-separated lines of the raw log, before rendering.
+ */
+async function readLines(source: ReadSource, request: ReadRequest, render: (raw: string) => string, limit: number): Promise<ReadPage> {
+  const line = request.line!, size = source.size;
+  if (!Number.isInteger(line) || line === 0) throw new ToolError('INVALID_ARGS', 'line starts at 1; use a negative line to count from the end, e.g. -50 for the last 50 lines.');
+  const total = await totalLines(source);
+  const start = line > 0 ? await skipLines(source, 0, line - 1) : await lastLinesStart(source, -line);
+  const startLine = line > 0 ? line : total === undefined ? undefined : Math.max(1, total + line + 1);
+  const from = Math.min(start + (request.offset ?? 0), size);
+  const preceding = startLine === undefined ? undefined : startLine - 1 + await countNewlines(source, start, from);
+  if (request.search !== undefined) return { ...await search(source, request, render, limit, from, preceding), totalLines: total };
+  if (from >= size) {
+    return { text: size ? `Nothing to read there: the log has ${total ?? 'an unknown number of'} lines` : '', offset: size, nextOffset: size,
+      totalBytes: size, endOfStream: true, totalLines: total };
+  }
+  const stop = request.lines === undefined ? size : Math.max(from, await skipLines(source, start, request.lines));
+  let begin = from;
+  if (line < 0 && request.lines === undefined && request.offset === undefined && stop - begin > limit) {
+    // Too long for limitBytes: keep the newest lines, starting on a line boundary.
+    const probe = await source.read(stop - limit, limit), newline = probe.indexOf(10);
+    begin = newline >= 0 && newline + 1 < probe.length ? stop - limit + newline + 1 : stop - limit;
+  }
+  const length = Math.min(limit, stop - begin), buffer = await source.read(begin, length + 3);
+  // A start inside a character moves to the next boundary; a snapshot may end inside one.
+  const first = utf8Start(buffer), end = utf8End(buffer, Math.min(length, buffer.length)), used = Math.max(first, end);
+  const raw = buffer.subarray(first, used), nextOffset = begin + used;
+  const firstLine = startLine === undefined ? undefined : startLine + await countNewlines(source, start, begin + first);
+  const lastLine = firstLine === undefined || !raw.length ? undefined : firstLine + newlinesIn(raw) - (raw[raw.length - 1] === 10 ? 1 : 0);
+  return { text: render(raw.toString('utf8')), offset: begin + first, nextOffset, totalBytes: size, endOfStream: nextOffset >= stop,
+    firstLine, lastLine, totalLines: total };
+}
+/** Header suffix: line range, an omitted middle, and whether the match count is complete. */
+export function pageNote(page: ReadPage): string {
+  const parts: string[] = [];
+  if (page.firstLine !== undefined && page.lastLine !== undefined) parts.push(`lines ${page.firstLine}-${page.lastLine}${page.totalLines !== undefined ? ` of ${page.totalLines}` : ''}`);
+  else if (page.totalLines !== undefined) parts.push(`${page.totalLines} lines`);
+  if (page.truncated) parts.push(`middle omitted ${formatBytes(page.truncated.omittedBytes)}`);
+  if (page.matches !== undefined) parts.push(`${page.matches}${page.endOfStream ? '' : '+'} matches${page.relativeLines ? ', line numbers count from offset' : ''}`);
+  return parts.map(part => ` · ${part}`).join('');
+}
+
 /** Streams complete lines with their starting byte offsets from [from, to). */
 async function* lines(source: ReadSource, from: number, to: number): AsyncGenerator<{ offset: number; bytes: Buffer }> {
   let pending: Buffer[] = [], pendingBytes = 0, pendingAt = from;
@@ -96,7 +195,11 @@ async function* lines(source: ReadSource, from: number, to: number): AsyncGenera
 export async function readBounded(source: ReadSource, request: ReadRequest, render: (raw: string) => string): Promise<ReadPage> {
   const limit = request.limitBytes ?? READ_LIMITS.defaultBytes;
   const size = source.size;
-  if (request.search !== undefined) return search(source, request, render, limit);
+  if (request.line !== undefined) return readLines(source, request, render, limit);
+  if (request.search !== undefined) {
+    const from = Math.min(request.offset ?? 0, size);
+    return search(source, request, render, limit, from, from <= READ_LIMITS.lineCountBytes ? await countNewlines(source, 0, from) : undefined);
+  }
   if (request.offset !== undefined) {
     const offset = Math.min(request.offset, size);
     const buffer = await source.read(offset, limit + 3);
@@ -114,9 +217,9 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
   const headBuffer = await source.read(0, Math.floor(limit * 0.2));
   const headEnd = headBuffer.lastIndexOf(10) + 1 || utf8End(headBuffer, headBuffer.length);
   const tailBudget = Math.floor(limit * 0.5);
-  const tailRaw = await source.read(size - tailBudget, tailBudget);
-  const tailCut = tailRaw.indexOf(10) + 1 || utf8Start(tailRaw);
-  const tailStart = size - tailBudget + tailCut;
+  let tailRaw = await source.read(size - tailBudget, tailBudget);
+  let tailCut = tailRaw.indexOf(10) + 1 || utf8Start(tailRaw);
+  let tailStart = size - tailBudget + tailCut;
   const keyBudget = limit - headEnd - (size - tailStart);
   // Each key line carries its adjacent lines for context. Keep the earliest blocks within half
   // of the budget and a rolling window of the latest blocks in the rest.
@@ -149,6 +252,13 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
     previous = current;
   }
   if (pending) collect(pending.before, pending.match);
+  if (keyLines === 0) {
+    // Nothing to show from the middle: its share goes to the tail, where a failure usually ends.
+    const wide = Math.max(tailBudget, limit - headEnd);
+    tailRaw = await source.read(size - wide, wide);
+    tailCut = tailRaw.indexOf(10) + 1 || utf8Start(tailRaw);
+    tailStart = size - wide + tailCut;
+  }
   const picked = [...first.map(item => item.text), ...(keyLines > first.length + recent.length ? ['  …'] : []), ...recent.map(item => item.text)];
   const omitted = tailStart - headEnd;
   const marker = `[… ${formatBytes(omitted)} omitted (bytes ${headEnd}–${tailStart}), ${keyLines} matching lines; use offset or search …]`;
@@ -158,13 +268,12 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
     truncated: { head: [0, headEnd], keys: [...first, ...recent].map(item => item.range), tail: [tailStart, size], omittedBytes: omitted, keyLines } };
 }
 
-/** Line numbers count from the search start offset; matched lines also show their byte offset for resuming. */
-async function search(source: ReadSource, request: ReadRequest, render: (raw: string) => string, limit: number): Promise<ReadPage> {
+/** Line numbers are absolute (base = lines before from) unless that count is unknown; matched lines also show their byte offset for resuming. */
+async function search(source: ReadSource, request: ReadRequest, render: (raw: string) => string, limit: number, from: number, base: number | undefined): Promise<ReadPage> {
   const pattern = compileSearch(request.search!);
   const context = Math.min(request.context ?? READ_LIMITS.defaultContext, READ_LIMITS.maxContext);
-  const from = Math.min(request.offset ?? 0, source.size);
   const out: string[] = [], before: string[] = [];
-  let matches = 0, lineNumber = 0, after = 0, bytes = 0, nextOffset = source.size, lastPrinted = -1;
+  let matches = 0, lineNumber = base ?? 0, after = 0, bytes = 0, nextOffset = source.size, lastPrinted = -1;
   const append = (text: string, allocation = limit - bytes) => {
     const separator = Number(out.length > 0);
     const line = boundedText(text, Math.max(0, Math.min(allocation, limit - bytes - separator)));
@@ -196,5 +305,5 @@ async function search(source: ReadSource, request: ReadRequest, render: (raw: st
     else { before.push(boundedText(text, limit)); if (before.length > context) before.shift(); }
   }
   return { text: out.join('\n') || boundedText(`No lines match ${request.search}`, limit), offset: from, nextOffset, totalBytes: source.size,
-    endOfStream: nextOffset >= source.size, matches };
+    endOfStream: nextOffset >= source.size, matches, relativeLines: base === undefined ? true : undefined };
 }
