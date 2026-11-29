@@ -1,6 +1,6 @@
 # Workflow 编排
 
-`agent_workflow` 运行一段 JavaScript 脚本，由脚本启动和组合多个 child agent。代码位于 `src/agents/workflow`，其中 runtime、worker-source、meta、journal、task 与 progress 改编自 @tintinweb/pi-subagents 0.23.0，按文件来源见 [上游登记](../../../../third-party/UPSTREAM.md)。`createWorkflowHost`（`host.ts`，运行核心调用的宿主接口）把脚本接到公共 AgentManager、JobManager、资源发现、记录、通知和等待；工具与 `/subagents` 查看共用进程级 `WorkflowManager`。
+`agent_workflow` 运行一段 JavaScript 脚本，由脚本启动和组合多个 child agent。代码位于 `src/agents/workflow`，其中 runtime、worker-source、meta、journal、task 与 progress 改编自 @tintinweb/pi-subagents 0.23.0，逐文件来源见 [上游导入设计](../../../finished/pi-suite/design/upstream-import.md)，版本与许可证见 [上游登记](../../../../third-party/UPSTREAM.md)。`createWorkflowHost`（`host.ts`，运行核心调用的宿主接口）把脚本接到公共 AgentManager、JobManager、资源发现、记录、通知和等待；工具与 `/subagents` 查看共用进程级 `WorkflowManager`。
 
 - [宿主、资源与记录](host.md) — child 与 gate、保存脚本、运行文件与通知。
 - [工具与原生操作](operations.md) — agent_workflow、等待、/subagents workflows、开关与冲突。

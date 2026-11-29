@@ -1,6 +1,6 @@
 # 子代理 Workflow 宿主接入阶段
 
-接入 agent_workflow、保存资源、脚本/journal/快照/结果持久化、共享 wait/goal_wait、父级记录与通知、Dock 和 /agents workflows。运行始终后台，源码三选一；child 与 gate 使用公共 AgentManager、JobManager，普通列表与状态不重复显示。宿主按 @tintinweb/pi-subagents 0.23.0 host/saved/collisions 与后台生命周期适配；工具/通知按本包规范编写，存储复用 JsonStore，原生界面按上游展示与控制范围重构，按文件来源见 [上游登记](../../../../third-party/UPSTREAM.md)。
+接入 agent_workflow、保存资源、脚本/journal/快照/结果持久化、共享 wait/goal_wait、父级记录与通知、Dock 和 /agents workflows。运行始终后台，源码三选一；child 与 gate 使用公共 AgentManager、JobManager，普通列表与状态不重复显示。宿主按 @tintinweb/pi-subagents 0.23.0 host/saved/collisions 与后台生命周期适配；工具/通知按本包规范编写，存储复用 JsonStore，原生界面按上游展示与控制范围重构，逐文件来源见 [上游导入设计](../design/upstream-import.md)，版本与许可证见 [上游登记](../../../../third-party/UPSTREAM.md)。
 
 准入捕获父级事实和 owner，reload/new/resume 后的排队与 workflow 后续执行不使用失效 ExtensionContext。child resume 保留会话、类型、模型、thinking、工具/config 和 CompiledSchema；返回值携带有效结构化标志，在 Worker 脚本 realm 内解析。metadata 由运行时单次校验后交给宿主，运行中即可显示名称和阶段。gate 在 cwd 执行、关闭 stdin，短退出与 EOF 使用公共执行生命周期；停止与 quit 等待真实 child/gate 清理和结果保存后结算。
 

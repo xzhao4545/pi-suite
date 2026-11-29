@@ -24,7 +24,7 @@
 
 ## 验收方式
 
-导入文件头部来源与 UPSTREAM.md 清单一致；丢弃项在本文件有记录且源码中不存在；没有超过 1000 行的文件或超过 20 个文件的目录；本包只存在 pi-suite:dock、goal、pi-suite:runtime 三个常驻显示键；类型检查与离线检查通过。
+导入文件头部来源与本文件的逐文件表一致；丢弃项在本文件有记录且源码中不存在；没有超过 1000 行的文件或超过 20 个文件的目录；本包只存在 pi-suite:dock、goal、pi-suite:runtime 三个常驻显示键；类型检查与离线检查通过。
 
 ## 关联计划
 
@@ -126,7 +126,7 @@ src/
 | 文件 | 行数 | 处置 |
 | --- | --- | --- |
 | src/agent-manager.ts | 1735 | 按机制拆分适配记录与生命周期、两个并发池与队列、停止与回收。保留 isTopLevelAgent、启动时记录 chargedPool、dequeue 释放等待者、排队项的父级 abort；增加执行 ID 与 job 级联停止；每 60 秒回收结束超过 10 分钟的 Execution，完整 record/result 留在已有 histories，通知/reader/workflow 引用保留，停止只合并进行中请求；真实前台调用转后台时转移收费池、释放调用等待并继续通知 |
-| src/agent-runner.ts | 1468 | 按上游机制重构为 Pi SDK 会话构建、工具范围、恢复与引导，具体文件见来源登记。删除 worktree；child 会话注入转交父 agent 的 ask_user |
+| src/agent-runner.ts | 1468 | 按上游机制重构为 Pi SDK 会话构建、工具范围、恢复与引导，具体文件以源文件头部的来源说明为准。删除 worktree；child 会话注入转交父 agent 的 ask_user |
 | src/nested-tools.ts | 426 | 嵌套范围按职责适配到 child/questions，工具改为 agent_* 规范名；maxDepth 默认 3，包含顶级及两层嵌套 |
 | src/agent-types.ts、custom-agents.ts、default-agents.ts、invocation-config.ts | 346、452、125、155 | 类型/frontmatter/调用优先级按职责适配到 catalog/models，内置类型描述直接导入 defaults；删除 isolation 参数；model 与 thinking 改为参数优先于 TUI 类型配置、再优先于 frontmatter，见 [模型与 thinking 配置](agents/models.md) |
 | src/agent-record-entry.ts | 138 | 导入，条目类型改为 pi-suite:agent-record，保留 reopenTarget 拒绝规则 |
