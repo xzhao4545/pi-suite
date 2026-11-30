@@ -61,21 +61,10 @@ A two-level task list (groups and child tasks) that the model maintains and the 
 
 The Dock shows the goal, tasks, subagents, jobs and workflows; press ← in an empty editor to select a row. `/tasks`, `/jobs` and `/subagents` share one browser layout, whose detail pane colors names, IDs, states and errors.
 
-![The Dock shows the task tree above running subagents](docs/img/dock.png)
-
-*The Dock: a task tree with group progress, and the subagents running for it.*
-
-![The /subagents browser with the run list on the left and details on the right](docs/img/subagent_list.png)
-
-*`/subagents`: runs on the left; model, tokens, runtime, input and output on the right.*
-
-![A subagent transcript with tool calls and their output](docs/img/subagent_page.png)
-
-*Press Enter on a run to read its transcript, including tool calls and their output.*
-
-Each suite tool call and notification takes one line and expands to labeled fields; a failed tool shows the first line of its error. Results from all modules are merged into one notification per wake-up and delivered only to the session that owns the work.
-
-Commands in Pi's built-in `bash` / `powershell` calls and in jobs are highlighted by structure: program, options, variables, strings, operators and redirections. The highlighter only scans the text and never runs the command.
+| The Dock | `/subagents` | Subagent transcript |
+| :---: | :---: | :---: |
+| ![The Dock shows the task tree above running subagents](docs/img/dock.png) | ![The /subagents browser with the run list on the left and details on the right](docs/img/subagent_list.png) | ![A subagent transcript with tool calls and their output](docs/img/subagent_page.png) |
+| A task tree with group progress, and the subagents running for it. | Runs on the left; model, tokens, runtime, input and output on the right. | View the subagent's tool calls and their output. |
 
 The package also includes the `oh-my-pi` dark theme, and makes Pi's copy work inside tmux through OSC 52. See [Interface](docs/en/interface.md).
 
@@ -91,6 +80,10 @@ Off by default. Set `runtime.openAIResponsesAutoRecovery` to `true` (or toggle i
 Messages, tool calls and tool outputs stay intact. The original history stays on disk; the failed message is only hidden from the model's context. The main session and subagents are both covered, and an active goal keeps its progress while the repair runs.
 
 Recovery is conservative: it only acts on `openai-responses` models, only when the failed request can be replayed on its own, and never when the response already produced content or tool calls, so side effects are not repeated. Rate limits, auth and quota errors, context overflow and ordinary schema errors are left alone. Retries use Pi's own retry budget. Details are in [OpenAI Responses recovery](docs/en/configuration.md#openai-responses-recovery).
+
+## Reminders
+
+When an agent finishes its work and the terminal is not in the foreground, a reminder notification is sent automatically. How it appears depends on the terminal, and you can turn it off in the settings (`/suite`).
 
 ## Commands
 
@@ -116,6 +109,7 @@ No configuration is required. Optional settings live in `~/.pi/agent/pi-suite.js
 | `ask.timeout` | `600000` | Default `ask_user` idle timeout in ms; `0` waits forever. |
 | `goal.display`, `agents.display`, `jobs.display` | `status` | Show the summary in the footer status, the Dock, or nowhere. |
 | `tasks.reminders` | `true` | Remind the model when it has not updated tasks for several turns. |
+| `notify.enabled` | `true` | Enable notifications. |
 | `agents.maxConcurrent` | `10` | Background subagent concurrency limit. |
 | `agents.maxDepth` | `3` | Maximum session depth, including the main session. |
 | `agents.defaultModel`, `agents.types` | unset | Default subagent model; per-type model, thinking and enabled overrides. |

@@ -61,21 +61,10 @@ job 以 pipe 或 PTY 模式在后台运行命令。模型可以分段读取有�
 
 Dock 显示目标、任务、子代理、job 和 workflow；在空编辑器中按 ← 可选择某一行。`/tasks`、`/jobs` 和 `/subagents` 使用同一种浏览布局，详情面板为名称、ID、状态和错误着色。
 
-![Dock 显示任务树和运行中的子代理](docs/img/dock.png)
-
-*Dock：带分组进度的任务树，以及为任务运行的子代理。*
-
-![/subagents 浏览器，左侧是运行列表，右侧是详情](docs/img/subagent_list.png)
-
-*`/subagents`：左侧是运行列表，右侧是模型、token、运行时间、输入和输出。*
-
-![子代理会话，包含工具调用及其输出](docs/img/subagent_page.png)
-
-*在运行上按 Enter 可阅读它的会话，包括工具调用及其输出。*
-
-每个套件工具调用和通知只占一行，展开后显示带标签的字段；工具失败时折叠行显示错误的第一行。各模块的结果每次唤醒合并为一条通知，只投递给拥有该工作的会话。
-
-Pi 内置 `bash` / `powershell` 调用和 job 中的命令按结构高亮：程序、选项、变量、字符串、运算符和重定向。高亮只扫描文本，从不执行命令。
+| Dock | `/subagents` | 子代理会话 |
+| :---: | :---: | :---: |
+| ![Dock 显示任务树和运行中的子代理](docs/img/dock.png) | ![/subagents 浏览器，左侧是运行列表，右侧是详情](docs/img/subagent_list.png) | ![子代理会话，包含工具调用及其输出](docs/img/subagent_page.png) |
+| 带分组进度的任务树，以及为任务运行的子代理。 | 左侧是运行列表，右侧是模型、token、运行时间、输入和输出。 | 可查看子代理的工具调用及其输出。 |
 
 扩展包还提供深色主题 `oh-my-pi`，并使 Pi 的复制在 tmux 中经 OSC 52 转发到本地终端。见[界面](docs/zh/interface.md)。
 
@@ -91,6 +80,10 @@ Pi 内置 `bash` / `powershell` 调用和 job 中的命令按结构高亮：程�
 正文、工具调用和工具输出保持原样。原始历史仍保留在磁盘上，失败消息只是不再进入模型上下文。主会话和子代理都受保护，修复期间进行中的 goal 保留进度。
 
 恢复策略偏保守：只作用于 `openai-responses` 模型，只在失败请求可独立重放时进行，响应已产生正文或工具调用时不重试，避免重复副作用。限流、认证、额度、上下文超限和普通 schema 错误不处理。重试沿用 Pi 自身的重试预算。详见 [OpenAI Responses 恢复](docs/zh/configuration.md#openai-responses-恢复)。
+
+## 提醒
+
+在agent完成工作且终端没有位于前台时，会自动发送提醒通知，具体通知形式因不同终端而异，可在设置（`/suite`）中取消通知。
 
 ## 命令
 
@@ -116,6 +109,7 @@ Pi 内置 `bash` / `powershell` 调用和 job 中的命令按结构高亮：程�
 | `ask.timeout` | `600000` | `ask_user` 的默认空闲超时（毫秒），`0` 为一直等待。 |
 | `goal.display`、`agents.display`、`jobs.display` | `status` | 摘要显示在 footer 状态、Dock 还是隐藏。 |
 | `tasks.reminders` | `true` | 模型多轮未更新任务时附加提醒。 |
+| `notify.enabled` | `true` | 启用通知。 |
 | `agents.maxConcurrent` | `10` | 后台子代理并发上限。 |
 | `agents.maxDepth` | `3` | 子代理最大嵌套层数（含主会话）。 |
 | `agents.defaultModel`、`agents.types` | 未设置 | 子代理默认模型；按类型覆盖模型、thinking 和启用状态。 |
