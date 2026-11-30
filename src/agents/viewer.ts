@@ -15,6 +15,7 @@ import { jobActions, type ViewerDeps } from '../jobs/viewer.ts';
 import { isActive as jobActive } from '../jobs/state.ts';
 import { ViewerNavigation } from '../ui/viewer/navigation.ts';
 import { agentInformation } from '../ui/viewer/agent-information.ts';
+import { WORKING_INTERVAL_MS, workingLine } from '../ui/working.ts';
 import { agentDetails } from './viewer-info.ts';
 import { showDetails } from '../ui/details.ts';
 import { displayName as jobName, jobCompactStatus, jobLabel, jobStatus } from '../jobs/index.ts';
@@ -124,7 +125,8 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
           { label: 'Background', key: 'b', available: () => !readonly && agents.manager.canSendToBackground(id, runId), run: () => { agents.manager.sendToBackground(id, runId); } },
           { label: 'Stop subtree', key: 'x', confirm: true, available: canStop, run: () => { action = 'stop'; done(); } },
         ], reader, theme, {title: false, navigation, keys,
-          bottom: width => agentInformation(get().record, Boolean(get().run?.question), readonly, view.reader, width, theme)});
+          bottom: width => agentInformation(get().record, Boolean(get().run?.question), readonly, view.reader, width, theme),
+          status: () => ['starting', 'running'].includes(get().record.state) ? workingLine(theme) : undefined});
         if (!reader) view.reader.follow();
         view.reader.setContent(content);
         reader = view.reader;
@@ -144,7 +146,7 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
         const clock = active(get().record.state) ? setInterval(() => {
           if (!active(get().record.state)) clearInterval(clock);
           tui.requestRender();
-        }, 1000).unref() : undefined;
+        }, WORKING_INTERVAL_MS).unref() : undefined;
         const dispose = view.dispose.bind(view);
         return Object.assign(view, { dispose: () => {dispose(); unsubscribe(); clearInterval(clock);} });
       });
