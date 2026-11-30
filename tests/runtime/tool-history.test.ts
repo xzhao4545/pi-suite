@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, ToolExecutionComponent,
-  type AgentSession, type ExtensionAPI, type ExtensionUIContext, type SessionEntry, type SessionStartEvent } from '@earendil-works/pi-coding-agent';
-import { terminal } from '../support/terminal.ts';
+  type AgentSession, type ExtensionAPI, type SessionEntry, type SessionStartEvent } from '@earendil-works/pi-coding-agent';
+import { terminal, terminalUI } from '../support/terminal.ts';
 import { agentDir } from '../support/jobs.ts';
 import { listTasks, taskCall } from '../support/tasks.ts';
 import { agentRuntime } from '../../src/agents/runtime.ts';
@@ -74,7 +74,7 @@ test('actual loader resolves historical renderers before binding, during reload 
     return session;
   };
   const bind = async (session: AgentSession) => session.bindExtensions({ mode: 'tui',
-    uiContext: { setStatus() {}, setWidget() {}, notify() {}, addAutocompleteProvider() {}, onTerminalInput() { return () => {}; } } as unknown as ExtensionUIContext,
+    uiContext: terminalUI(),
     onError: error => errors.push(error) });
   const renderer = (session: AgentSession, name: string) => session.extensionRunner.resolveToolRenderers(name, () => session.getToolDefinition(name));
   const names = ['task_list', 'task_get', 'task_edit', 'job_start', 'job_list', 'job_get', 'job_read', 'job_write', 'job_stop',

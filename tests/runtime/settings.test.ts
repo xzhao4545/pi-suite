@@ -14,7 +14,7 @@ import {BrowserView, browseState} from '../../src/ui/browser.ts';
 import {ScrollView} from '../../src/ui/scroll.ts';
 import {DetailsView} from '../../src/ui/details.ts';
 import {openReading, readingRows} from '../../src/ui/reading.ts';
-import {terminal} from '../support/terminal.ts';
+import {terminal, terminalUI} from '../support/terminal.ts';
 import {agentDir} from '../support/jobs.ts';
 
 test('browser searches full data, preserves identity and readers across resize/reopen and disposes events', () => {
@@ -153,6 +153,9 @@ test('configuration edits share locks, preserve other fields and enforce layer/s
   const paths = configPaths(project, root);
   writeFileSync(paths.user, JSON.stringify({ask: {timeout: 55}, agents: {types: {worker: {thinking: 'low'}}}}));
   try {
+    assert.deepEqual(loadConfig(project, root).notify, {enabled: true});
+    await writeConfigFields(project, [{path: ['notify', 'enabled'], value: false}], root);
+    assert.deepEqual(loadConfig(project, root).notify, {enabled: false});
     assert.equal(loadConfig(project, root).runtime.openAIResponsesAutoRecovery, false);
     await Promise.all([
       writeConfigFields(project, [{path: ['commands', 'exit'], value: false}], root),
@@ -210,7 +213,7 @@ test('actual extension loader readies first commands/tools and suite edits apply
     settingsManager, sessionManager: SessionManager.inMemory(root), model: faux.getModel()});
   try {
     assert.deepEqual(extensionsResult.errors, []);
-    const ui = {setStatus() {}, setWidget() {}, notify() {}, addAutocompleteProvider() {}, onTerminalInput() { return () => {}; }, getEditorText: () => '',
+    const ui = {...terminalUI(),
       custom: async (factory: Parameters<ExtensionUIContext['custom']>[0]) => new Promise((done, reject) => Promise.resolve(factory(terminal(), ctx.ui.theme, getKeybindings() as never, done)).then(view => {
         view.render(120); view.handleInput?.('\x1b'); view.dispose?.();
       }).catch(reject))} as unknown as ExtensionUIContext;
@@ -227,6 +230,13 @@ test('actual extension loader readies first commands/tools and suite edits apply
     assert.ok(childResult?.type === 'message' && childResult.message.role === 'toolResult');
     assert.equal(childResult.message.isError, false);
     assert.match(JSON.stringify(childResult.message.details), /completed/);
+    const notifyFields: ExtensionUIContext['custom'] = async factory => new Promise((done, reject) => Promise.resolve(factory(terminal(100, 120), ctx.ui.theme, getKeybindings() as never, done)).then(view => {
+      const screen = view.render(120).map(stripVTControlCharacters).join('\n');
+      assert.match(screen, /notify · enabled.*true/);
+      assert.doesNotMatch(screen, /notify · (title|bell|sound|osc|onAbort)/);
+      view.handleInput?.('\x1b');
+    }).catch(reject));
+    await session.extensionRunner.getCommand('suite')!.handler('', {...ctx, ui: {...ctx.ui, custom: notifyFields}} as ExtensionCommandContext);
     let calls = 0;
     const custom: ExtensionUIContext['custom'] = async factory => new Promise((done, reject) => Promise.resolve(factory(terminal(), ctx.ui.theme, getKeybindings() as never, done)).then(view => {
       const screen = view.render(120).join('\n');

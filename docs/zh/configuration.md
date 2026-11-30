@@ -38,6 +38,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
   "tasks": { "reminders": true },
+  "notify": { "enabled": true },
   "agents": {
     "display": "status",
     "maxConcurrent": 10,
@@ -93,6 +94,28 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 | `ask.historyKey` | `ctrl+h` | 显示问题时打开对话历史的按键。 |
 | `goal.display` | `status` | 目标摘要的显示位置：`status`（footer 状态）、`dock` 或 `hidden`。 |
 | `tasks.reminders` | `true` | 连续若干轮未使用任务工具后，在模型的下一次请求中附加简短的任务提醒。 |
+
+### notify
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `notify.enabled` | `true` | Pi 停下来等你操作（回复结束或出现 `ask_user` 表单），且终端窗口已确认在后台时，向终端写入一次响铃字符（BEL）。本地和 SSH 都有效。具体如何提示（声音、任务栏闪烁、标签页标记等）由终端自己的响铃设置决定。 |
+
+只有终端已经上报“失去焦点”时才会提示。Pi Suite 读取终端的焦点上报；若一直没有收到（终端或多路复用器没有转发，例如 tmux 未设置 `set -g focus-events on`），状态保持未知，不提示。
+
+以下情况会提示：
+
+- 一轮回复结束且 Pi 在等你，包括模型请求失败且 Pi 不再重试；
+- `ask_user` 的询问表单显示给你时。
+
+以下情况不提示：
+
+- 用 Esc 中断了本次运行；
+- Pi 马上会自行开始下一轮，例如重试、压缩或排队的续跑；
+- 进行中的目标仍在继续，或在 `goal_wait` 中等待 job 与子代理；模型阻塞在 `wait` 中；
+- 子代理向父级提问且由父级自行回答。父级通过 `ask_user` 向你提问时，与其他询问一样提示。
+
+已完成、已暂停或在等用户的目标，与普通回复一样提示。提示只在交互式终端中生效。
 
 ### agents
 

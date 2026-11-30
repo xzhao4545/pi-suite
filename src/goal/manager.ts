@@ -67,6 +67,14 @@ export class GoalManager {
     return { goal: this.goal!, access: this.executing ? 'execute' : 'complete' };
   }
   get control(): number { return this.controlRevision; }
+  /**
+   * Goal needs no user right now: it either keeps requesting turns or wakes itself when its jobs settle.
+   * Read this after settled(); completed, paused, cancelled and user-waiting goals are all false.
+   */
+  get unattended(): boolean {
+    const goal = this.goal;
+    return Boolean(goal && !this.fault && goal.status === 'active' && goal.automatic && goal.waiting !== 'user');
+  }
   private cancelRequest(): void {
     if (this.goal && this.binding.current) this.notifications.cancel(this.binding.current.sessionId, this.requestId);
   }

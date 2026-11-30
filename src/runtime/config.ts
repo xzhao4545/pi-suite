@@ -32,6 +32,9 @@ export const configSchema = Type.Object({
   }, { additionalProperties: false })),
   goal: Type.Optional(Type.Object({ display: Type.Optional(display) }, { additionalProperties: false })),
   tasks: Type.Optional(Type.Object({ reminders: Type.Optional(Type.Boolean()) }, { additionalProperties: false })),
+  notify: Type.Optional(Type.Object({
+    enabled: Type.Optional(Type.Boolean()),
+  }, { additionalProperties: false })),
   agents: Type.Optional(Type.Object({
     display: Type.Optional(display), maxConcurrent: Type.Optional(Type.Integer({ minimum: 1 })),
     maxConcurrentForeground: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -63,6 +66,7 @@ export interface SuiteConfig {
   ask: { timeout: number; historyKey: KeyId };
   goal: { display: DisplayMode };
   tasks: { reminders: boolean };
+  notify: { enabled: boolean };
   agents: { display: DisplayMode; maxConcurrent: number; maxConcurrentForeground: number;
     maxDepth: number; persistSessions: boolean; defaultModel?: string;
     types: Record<string, AgentTypeSettings>; packageAgents?: boolean | string[];
@@ -79,6 +83,7 @@ export const defaults: SuiteConfig = {
   goal: { display: "status" }, agents: { display: "status", maxConcurrent: 10, maxConcurrentForeground: 0,
     maxDepth: 3, persistSessions: true, types: {}, mentions: true, scheduling: true, workflows: true },
   tasks: { reminders: true },
+  notify: { enabled: true },
   // tmux intercepts Ctrl+B as its default prefix before the terminal view can see it.
   jobs: { display: "status", detachKey: Key.ctrl(Key.rightbracket), returnKey: "ctrl+g", transferKey: "ctrl+t",
     agents: mergePresets() },

@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager,
-  type ExtensionUIContext, type Theme,
+  type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import piSuite from "../../src/index.ts";
-import { terminal } from "../support/terminal.ts";
+import { terminal, terminalUI } from "../support/terminal.ts";
 
 test("actual Pi SDK registers one ask_user and executes typed results through its native tool wrapper", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-suite-host-"));
@@ -24,11 +24,11 @@ test("actual Pi SDK registers one ask_user and executes typed results through it
   try {
     assert.deepEqual(extensionsResult.errors, []);
     const tui = terminal();
-    const theme = globalThis[Symbol.for("@earendil-works/pi-coding-agent:theme") as unknown as keyof typeof globalThis] as unknown as Theme;
+    const ui = terminalUI(tui);
     const uiContext = {
-      theme, setStatus() {}, setWidget() {}, notify() {}, onTerminalInput() { return () => {}; }, getEditorText: () => '',
+      ...ui,
       custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => new Promise(resolve => {
-        Promise.resolve(factory(tui, theme, {} as never, resolve)).then(view => {
+        Promise.resolve(factory(tui, ui.theme, {} as never, resolve)).then(view => {
           view.render(40); view.handleInput?.("\r"); view.handleInput?.("\r");
         });
       }),

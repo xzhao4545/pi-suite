@@ -6,11 +6,11 @@ import { randomUUID } from "node:crypto";
 import { contentText, fauxProvider, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type TranscriptContext, type RegisterFauxProviderOptions } from "@earendil-works/pi-ai";
 import {
   createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager,
-  type ExtensionAPI, type ExtensionUIContext, type Theme, type SessionStartEvent,
+  type ExtensionAPI, type ExtensionFactory, type ExtensionUIContext, type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import piSuite from "../../src/index.ts";
 import type { AutocompleteProvider } from "@earendil-works/pi-tui";
-import { terminal } from "./terminal.ts";
+import { terminal, terminalUI } from "./terminal.ts";
 import { goalStore } from '../../src/goal/store.ts';
 import type { Goal } from '../../src/goal/state.ts';
 
@@ -20,6 +20,8 @@ export async function host(options: {
   root?: string; persisted?: boolean; sessionStartEvent?: SessionStartEvent;
   contextWindow?: number; reserveTokens?: number; keepRecentTokens?: number;
   extend?: (pi: ExtensionAPI) => void;
+  extension?: ExtensionFactory;
+  mode?: 'tui' | 'rpc';
   additionalExtensionPaths?: string[];
   ui?: (ui: ExtensionUIContext) => ExtensionUIContext;
   answer?: "confirm" | "cancel";
@@ -40,7 +42,7 @@ export async function host(options: {
   const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
     additionalExtensionPaths: options.additionalExtensionPaths,
-    extensionFactories: [pi => { pi.registerProvider(faux.provider); piSuite(pi); options.extend?.(pi); }],
+    extensionFactories: [pi => { pi.registerProvider(faux.provider); (options.extension ?? piSuite)(pi); options.extend?.(pi); }],
   });
   await resourceLoader.reload();
   const { session, extensionsResult } = await createAgentSession({ cwd: root, agentDir: root,
@@ -52,14 +54,13 @@ export async function host(options: {
   const autocomplete: ((current: AutocompleteProvider) => AutocompleteProvider)[] = [];
   const notices: { text: string; type?: string }[] = [];
   const writes: (string | undefined)[] = [];
-  const theme = globalThis[Symbol.for("@earendil-works/pi-coding-agent:theme") as unknown as keyof typeof globalThis] as unknown as Theme;
+  const ui = terminalUI();
   const uiContext = {
-    theme, setStatus(key: string, text?: string) { statuses.set(key, text); if (key === "goal") writes.push(text); },
-    setWidget() {}, onTerminalInput: () => () => {}, getEditorText: () => '',
+    ...ui, setStatus(key: string, text?: string) { statuses.set(key, text); if (key === "goal") writes.push(text); },
     notify(text: string, type?: string) { notices.push({ text, type }); }, confirm: async () => true,
     addAutocompleteProvider(factory: (current: AutocompleteProvider) => AutocompleteProvider) { autocomplete.push(factory); },
     custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => new Promise(resolve => {
-      Promise.resolve(factory(terminal(), theme, {} as never, resolve)).then(view => {
+      Promise.resolve(factory(terminal(), ui.theme, {} as never, resolve)).then(view => {
         view.render(40);
         if (options.answer === "cancel") view.handleInput?.("\x1b");
         else {
@@ -69,7 +70,7 @@ export async function host(options: {
       });
     }),
   } as unknown as ExtensionUIContext;
-  await session.bindExtensions({ uiContext: options.ui?.(uiContext) ?? uiContext, mode: "tui" });
+  await session.bindExtensions({ uiContext: options.ui?.(uiContext) ?? uiContext, mode: options.mode ?? 'tui' });
   const goal = (): Goal | undefined => goalStore(session.extensionRunner.createContext(), root).current.goal ?? undefined;
   return { session, extensionsResult, faux, goal, statuses, writes, autocomplete, notices,
     services: { cwd: root, agentDir: root, modelRuntime: session.modelRuntime, settingsManager, resourceLoader, diagnostics: [] },

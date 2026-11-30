@@ -16,7 +16,8 @@ export class AskManager {
   private active?: AskView;
   private rendererApi?: ExtensionAPI;
   constructor(private binding: SessionBinding, private notifications: Notifications, private dock: Dock,
-    private onResult?: (status: AskResult["status"], ctx: ExtensionContext) => void | Promise<void>) {}
+    private onResult?: (status: AskResult["status"], ctx: ExtensionContext) => void | Promise<void>,
+    private onShown?: () => void) {}
   setRendererApi(pi: ExtensionAPI): void { this.rendererApi = pi; }
   cancel(): void { this.active?.cancel(); }
 
@@ -41,7 +42,8 @@ export class AskManager {
             pi && { theme, ...customRendererLookup(pi) });
           transcript.setEntries(ctx.sessionManager.getBranch());
           this.active = new AskView(new AskForm(questions), tui, theme, this.dock, config, transcript,
-            done, params.timeoutMs ?? config.ask.timeout, signal, params.allowComment, requester, params.questions ? params.question : undefined);
+            done, params.timeoutMs ?? config.ask.timeout, signal, params.allowComment, requester, params.questions ? params.question : undefined,
+            () => { if (this.binding.isCurrent(captured)) this.onShown?.(); });
           return this.active;
         }, { blocked: { kind: "question", message: questions[0].question } });
       } finally {

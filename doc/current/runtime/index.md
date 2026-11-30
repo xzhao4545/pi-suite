@@ -43,6 +43,7 @@
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
   "tasks": { "reminders": true },
+  "notify": { "title": true, "bell": true },
   "agents": { "display": "status", "maxConcurrent": 10, "maxConcurrentForeground": 0, "maxDepth": 3, "persistSessions": true,
     "types": {}, "mentions": true, "scheduling": true, "workflows": true },
   "jobs": { "display": "status", "detachKey": "ctrl+]", "returnKey": "ctrl+g", "transferKey": "ctrl+t" }
@@ -69,6 +70,7 @@
 | `ask.historyKey` | ctrl+h | 询问历史键 |
 | `goal.display`、`agents.display`、`jobs.display` | status | status、dock 或 hidden；不接管 footer |
 | `tasks.reminders` | true | 任务提醒，见 [任务操作](../tasks/operations.md) |
+| `notify.enabled` | true | 窗口确认在后台时，等待用户的时刻（回复结束或 `ask_user` 表单出现）写一次 BEL；如何提示由终端自己的响铃设置决定 |
 | `jobs.detachKey` | ctrl+] | 终端视图：离开视图。默认避开 tmux 前缀 Ctrl+B |
 | `jobs.returnKey` | ctrl+g | 终端视图：把输入交还模型 |
 | `jobs.transferKey` | ctrl+t | 终端视图：把屏幕发送给模型 |

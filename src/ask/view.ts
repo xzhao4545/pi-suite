@@ -57,6 +57,7 @@ export class AskView extends Container {
     private dock: Dock, private config: SuiteConfig, private transcript: Transcript,
     private done: (result: AskResult) => void, private timeout: number,
     private signal?: AbortSignal, private allowComment = false, private requester = "main", private heading?: string,
+    private onShown?: () => void,
   ) {
     super();
     const editorTheme = { borderColor: (text: string) => theme.fg("accent", text), selectList: {
@@ -88,6 +89,7 @@ export class AskView extends Container {
     this.closed = true; this.dispose(); this.done(result);
   }
   dispose(): void {
+    this.closed = true;
     clearTimeout(this.timer); clearInterval(this.countdown);
     this.history.dispose(); for (const reader of this.descriptions.values()) reader.dispose();
     this.signal?.removeEventListener("abort", this.abort);
@@ -349,11 +351,13 @@ export class AskView extends Container {
     ], this.height);
   }
   override render(width: number): string[] {
+    if (this.closed) return [];
     if (!this.started) {
+      if (this.signal?.aborted) { this.abort(); return []; }
       this.started = true;
-      if (this.signal?.aborted) this.abort();
-      else if (this.timeout > 0) {
-        // First render is the display boundary; queued views consume no idle time.
+      // Queued views consume neither idle time nor a notification before display.
+      this.onShown?.();
+      if (this.timeout > 0) {
         this.touch(); this.countdown = setInterval(() => this.tui.requestRender(), 1000);
       }
     }

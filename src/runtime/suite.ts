@@ -10,9 +10,10 @@ import { recordsIn } from '../agents/records.ts';
 import { visibleAgent, type AgentType } from '../agents/types.ts';
 import { registerSuiteCommand } from './settings/index.ts';
 import { prepareClipboard } from './clipboard.ts';
+import { CompletionNotifier, type FocusInput } from '../notify/index.ts';
 import type { SubagentsDeps } from '../agents/commands.ts';
 
-export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext) {
+export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, focusInput?: FocusInput) {
   let config = loadConfig(initial.cwd);
   // Pi uses Jiti with shared dependency graphs: concurrent imports can expose unfinished
   // exports. Load admitted stacks in order and finish registration before session_start returns.
@@ -54,7 +55,9 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext) {
   }
   const waits = new WaitRegistry();
   const goal = config.modules.goal ? new goalApi![0].GoalManager(pi, binding, notifications, status, waits) : undefined;
-  const ask = config.modules.ask ? new AskManager(binding, notifications, dock, (status, ctx) => goal?.askResult(status, ctx)) : undefined;
+  const notifier = new CompletionNotifier(() => config.notify, focusInput);
+  const ask = config.modules.ask ? new AskManager(binding, notifications, dock, (status, ctx) => goal?.askResult(status, ctx),
+    () => notifier.show()) : undefined;
   if (ask) registerAsk(pi, ask, () => config);
   const creatorRoots = () => {
     const ctx = binding.current?.ctx;
@@ -131,13 +134,15 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext) {
   const bindSession = async (ctx: Parameters<SessionBinding["bind"]>[0], reason: "startup" | "reload" | "new" | "resume" | "fork", previousSessionFile?: string) => {
     // Tree navigation has no shutdown event. Revoke the old readers and timers before
     // rebinding, without appending their state into the branch the host just selected.
-    dock.detach(binding.current?.ctx);
+    notifier.detach(); dock.detach(binding.current?.ctx);
     schedules?.stop(); ask?.cancel(); goal?.detach(); jobs?.detach(); workflows?.detach(); agents?.detach(); notifications.detach();
+    binding.revoke();
     if (!firstBinding) config = loadConfig(ctx.cwd);
     const goalReason = firstBinding ? reason : "tree";
     firstBinding = false; cachedTypes = undefined;
     await prepareClipboard(pi, ctx);
     binding.bind(ctx);
+    notifier.bind(ctx);
     recovery?.reset(ctx);
     dock.bind(ctx, config.ui.maxRows);
     status.bind(ctx.ui, { goal: config.goal.display, agents: config.agents.display, jobs: config.jobs.display }, goal !== undefined);
@@ -153,6 +158,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext) {
   pi.on("session_tree", async (_event, ctx) => { await bindSession(ctx, "resume"); notifications.afterHostOperation(); });
   pi.on("session_shutdown", async event => {
     agentRpc?.detach();
+    notifier.detach();
     schedules?.stop();
     ask?.cancel(); await goal?.shutdown(event.reason);
     tasks?.detach();
@@ -178,11 +184,16 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext) {
     await goal?.beforeSettle(proposed);
     return notifications.beforeSettle(proposed) ?? repair;
   });
-  pi.on("agent_settled", async event => {
-    recovery?.settled();
-    waits.steeringDelivered(); await goal?.settled(event.aborted);
+  pi.on("agent_settled", async (event, ctx) => {
+    const captured = binding.current, delivery = notifications.deliverySequence;
+    recovery?.settled(); waits.steeringDelivered();
+    await goal?.settled(event.aborted);
     if (event.aborted) jobs?.pauseWakes();
     notifications.flush();
+    if (!captured || !binding.isCurrent(captured) || ctx.sessionManager.getSessionId() !== captured.sessionId) return;
+    // Goal's own commits may release the queue while settled() is awaited. By this
+    // boundary Pi has also finished any native retries, even on a final request error.
+    if (ctx.mode === 'tui' && !event.aborted && delivery === notifications.deliverySequence && !goal?.unattended) notifier.show();
   });
   registerSuiteCommand(pi, dock, notifications, () => config, subagentsDeps ? async ctx => {
     const { showSubagents } = await import('../agents/ui/index.ts');

@@ -6,13 +6,14 @@ import { randomUUID } from 'node:crypto';
 import { Type } from 'typebox';
 import { fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager,
-  type ExtensionContext, type ExtensionUIContext } from '@earendil-works/pi-coding-agent';
+  type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import piSuite from '../../src/index.ts';
 import { loadConfig } from '../../src/runtime/config.ts';
 import { agentRuntime } from '../../src/agents/runtime.ts';
 import { workflowRuntime } from '../../src/agents/workflow/manager.ts';
 import { acquireRuntime } from '../../src/jobs/runtime.ts';
 import { isWorkflowGate } from '../../src/jobs/types.ts';
+import { terminalUI } from '../support/terminal.ts';
 import { agentDir, testShell } from '../support/jobs.ts';
 
 test('SDK uses real project module admission, preserves child config and joins disabled execution owners on quit', {timeout: 15000}, async () => {
@@ -66,8 +67,7 @@ test('SDK uses real project module admission, preserves child config and joins d
     assert.deepEqual(extensionsResult.errors, []);
     assert.equal(session.getToolDefinition('agent_start'), undefined, 'factory waits for the real session context');
     await session.bindExtensions({mode: 'tui', onError: error => errors.push(error.error),
-      uiContext: {setStatus(key: string, text?: string) { statuses.set(key, text); }, setWidget() {}, notify() {},
-        onTerminalInput() { return () => {}; }, getEditorText: () => '', addAutocompleteProvider() { completions++; }} as unknown as ExtensionUIContext});
+      uiContext: {...terminalUI(), setStatus(key, text) { statuses.set(key, text); }, addAutocompleteProvider() { completions++; }}});
     assert.equal(ctx.cwd, project); admitted(initial);
     assert.equal(completions, 1, 'first startup initializes mentions despite the SDK handler snapshot');
 

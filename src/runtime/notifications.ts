@@ -16,7 +16,9 @@ export class Notifications {
   private blockers = new Set<symbol>();
   private admission: (requestIds: string[]) => boolean = () => true;
   private idleTimer?: NodeJS.Timeout;
+  private deliveries = 0;
   constructor(private pi: ExtensionAPI, private binding: SessionBinding) {}
+  get deliverySequence(): number { return this.deliveries; }
   // Goal checks request IDs so a queued child question can be distinguished from a result.
   setAdmission(admission: (requestIds: string[]) => boolean): void { this.admission = admission; }
   private admitted(sessionId: string): boolean {
@@ -68,8 +70,10 @@ export class Notifications {
     // the next boundary instead of adding another request or changing its ordering.
     if (event.continue || event.context.pendingMessages.length) return;
     if (!this.admitted(active.sessionId)) return;
+    const message = this.take(active.sessionId);
+    ++this.deliveries;
     return { continue: true, entries: [...event.entries, { type: "custom_message", customType: "pi-suite:notification",
-      ...this.take(active.sessionId), display: false }] };
+      ...message, display: false }] };
   }
 
   afterHostOperation(): void {
@@ -91,6 +95,7 @@ export class Notifications {
     if (!active || this.blockers.size || !active.ctx.isIdle() || active.ctx.hasPendingMessages()) return;
     if (!this.admitted(active.sessionId)) return;
     const message = this.take(active.sessionId);
+    ++this.deliveries;
     this.pi.sendMessage({ customType: "pi-suite:notification", ...message,
       display: message.details.segments.some(segment => segment.source !== "goal-continuation") },
       { triggerTurn: true, deliverAs: "followUp" });

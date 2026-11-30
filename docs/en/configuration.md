@@ -38,6 +38,7 @@ Without a TUI, `/suite` prints the effective configuration.
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
   "tasks": { "reminders": true },
+  "notify": { "enabled": true },
   "agents": {
     "display": "status",
     "maxConcurrent": 10,
@@ -93,6 +94,28 @@ Without a TUI, `/suite` prints the effective configuration.
 | `ask.historyKey` | `ctrl+h` | Key that opens the conversation history while a question is shown. |
 | `goal.display` | `status` | Where the goal summary appears: `status` (footer status), `dock` or `hidden`. |
 | `tasks.reminders` | `true` | Add a short task reminder to the model's next request after several turns without task tool use. |
+
+### notify
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `notify.enabled` | `true` | When Pi stops and waits for you (a reply finished or an `ask_user` form appeared) while the terminal window is known to be in the background, write one terminal bell (BEL). It works locally and over SSH. How the bell shows up (sound, taskbar flash, tab indicator) is decided by the terminal's own bell settings. |
+
+A notification is sent only when the terminal has reported that it lost focus. Pi Suite reads the terminal's focus reports; when none has arrived (the terminal or a multiplexer does not forward them, for example tmux without `set -g focus-events on`), the state stays unknown and nothing is sent.
+
+A notification is sent when:
+
+- a reply ends and Pi waits for you, including when the model request failed and Pi will not retry it;
+- an `ask_user` form is shown to you.
+
+Nothing is sent when:
+
+- the run was aborted with Esc;
+- Pi is about to start another turn on its own, for example a retry, compaction or a queued follow-up;
+- an active goal keeps running or waits for jobs and subagents (`goal_wait`), or the model is blocked in `wait`;
+- a subagent asks its parent and the parent answers. The parent asking you through `ask_user` is notified like any other question.
+
+A finished, paused or user-waiting goal notifies like a normal reply. Notifications only apply to the interactive terminal.
 
 ### agents
 
