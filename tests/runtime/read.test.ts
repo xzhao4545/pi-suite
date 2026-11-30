@@ -33,7 +33,7 @@ for (const [label, bytes] of [["1 MiB", 1 << 20], ["100 MiB", 100 << 20]] as con
     try {
       const started = Date.now();
       const page = await readBounded(source, { limitBytes: 16384 }, plain);
-      assert.ok(Buffer.byteLength(page.text) <= 16384 + 512, `budget kept: ${Buffer.byteLength(page.text)}`);
+      assert.ok(Buffer.byteLength(page.text) <= 16384, `budget kept: ${Buffer.byteLength(page.text)}`);
       assert.match(page.text, /^progress/); assert.match(page.text, /final result: 3 failed\n?$/);
       assert.match(page.text, /> ERROR: first failure here/); assert.match(page.text, /> Traceback/);
       assert.match(page.text, /omitted \(bytes \d+–\d+\), 2 matching lines/);
@@ -78,7 +78,7 @@ test("100 MiB logical line keeps complete regex semantics, bounded context and r
     assert.equal(noMatch.matches, 0);
     const smart = await readBounded(source, { limitBytes: 1024 }, plain);
     assert.equal(smart.truncated!.keyLines, 1); assert.equal(smart.truncated!.keys.length, 1);
-    assert.ok(Buffer.byteLength(smart.text) <= 1024 + 512); assert.ok(!smart.text.includes("\uFFFD"));
+    assert.ok(Buffer.byteLength(smart.text) <= 1024); assert.ok(!smart.text.includes("\uFFFD"));
   } finally { await source.close(); rmSync(root, {recursive: true}); }
 });
 
@@ -110,7 +110,7 @@ test("search returns line numbers, byte offsets and context, and resumes after t
   assert.equal(insensitive.matches, 1);
   for (const request of [{ limitBytes: 1024 }, { search: 'ERROR', limitBytes: 1024 }]) {
     const page = await readBounded(textSource('head\nERROR ' + '字'.repeat(6000) + '\ntail\n'), request, plain);
-    assert.ok(Buffer.byteLength(page.text) <= 1024 + (request.search ? 0 : 512));
+    assert.ok(Buffer.byteLength(page.text) <= 1024);
     assert.match(page.text, /ERROR/); assert.match(page.text, /truncated/); assert.ok(!page.text.includes('\uFFFD'));
   }
   const contexts = await readBounded(textSource('x'.repeat(2048) + '\nERROR\n' + 'y'.repeat(2048) + '\nNEXT ERROR\n'),
@@ -182,7 +182,7 @@ test("without key lines the unused key share goes to the tail", async () => {
   assert.equal(page.truncated!.keyLines, 0);
   const [tailStart, end] = page.truncated!.tail;
   assert.ok(end - tailStart > 700, `tail keeps the unused share: ${end - tailStart}`);
-  assert.ok(page.truncated!.head[1] <= tailStart && Buffer.byteLength(page.text) <= 1000 + 512);
+  assert.ok(page.truncated!.head[1] <= tailStart && Buffer.byteLength(page.text) <= 1000);
   assert.equal(page.truncated!.omittedBytes, tailStart - page.truncated!.head[1]);
   assert.match(page.text, /err line 200 padding/);
 });

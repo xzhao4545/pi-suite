@@ -58,6 +58,17 @@ export function boundedText(text: string, budget: number): string {
   const marker = '... [truncated]'.slice(0, budget);
   return bytes.subarray(0, utf8End(bytes, budget - marker.length)).toString('utf8') + marker;
 }
+// Rendering can expand raw bytes (e.g. terminal padding). Keep the newest text
+// rather than applying the prefix-oriented boundedText to a summary's tail.
+function boundedTail(text: string, budget: number): string {
+  if (Buffer.byteLength(text) <= budget) return text;
+  if (budget === 0) return '';
+  const marker = '[…]\n', markerBytes = Buffer.byteLength(marker);
+  const prefix = budget > markerBytes ? marker : '';
+  const bytes = Buffer.from(text.slice(-budget));
+  const suffix = bytes.subarray(bytes.length - budget + Buffer.byteLength(prefix));
+  return prefix + suffix.subarray(utf8Start(suffix)).toString('utf8');
+}
 /** Keep the same read mode and caller's limits when the model follows a continuation hint. */
 export function readContinuation(request: ReadRequest, offset: number): ReadRequest {
   return { offset, search: request.search, context: request.context, limitBytes: request.limitBytes };
@@ -211,16 +222,33 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
   }
   if (size <= limit) {
     const buffer = await source.read(0, size);
-    return { text: render(buffer.toString('utf8')), offset: 0, nextOffset: size, totalBytes: size, endOfStream: true };
+    return { text: boundedTail(render(buffer.toString('utf8')), limit), offset: 0, nextOffset: size, totalBytes: size, endOfStream: true };
   }
-  // Smart default: head 20%, key lines from the omitted middle 30%, tail 50%, aligned to lines.
+  // Smart default: align the head and tail to lines, then give the middle what is left after formatting.
   const headBuffer = await source.read(0, Math.floor(limit * 0.2));
   const headEnd = headBuffer.lastIndexOf(10) + 1 || utf8End(headBuffer, headBuffer.length);
-  const tailBudget = Math.floor(limit * 0.5);
-  let tailRaw = await source.read(size - tailBudget, tailBudget);
-  let tailCut = tailRaw.indexOf(10) + 1 || utf8Start(tailRaw);
-  let tailStart = size - tailBudget + tailCut;
-  const keyBudget = limit - headEnd - (size - tailStart);
+  const head = boundedText(render(headBuffer.subarray(0, headEnd).toString('utf8')).replace(/\n$/, ''), headEnd);
+  const headBytes = Buffer.byteLength(head), tailBudget = Math.floor(limit * 0.5);
+  const marker = (end: number, count: number, omitted = formatBytes(end - headEnd)) =>
+    `[… ${omitted} omitted (bytes ${headEnd}–${end}), ${count} matching lines; use offset or search …]`;
+  // Offsets and match counts cannot exceed size. Just below 1 MiB the formatted
+  // byte count may be longer than it is in MiB, so bound both representations.
+  const maxOmitted = [formatBytes(size), formatBytes(Math.min(size, (1 << 20) - 1))];
+  const shortMarker = '[…]', shortBytes = Buffer.byteLength(shortMarker) + 2;
+  const markerBudget = (count: number) => {
+    const bytes = Math.max(...maxOmitted.map(omitted => Buffer.byteLength(marker(size, count, omitted)))) + 2;
+    const available = limit - headBytes - tailBudget;
+    return bytes <= available ? { bytes, detailed: true } : { bytes: Math.min(available, shortBytes), detailed: false };
+  };
+  const readTail = async (budget: number) => {
+    const raw = await source.read(size - budget, budget), newline = raw.indexOf(10);
+    const cut = newline >= 0 && newline + 1 < raw.length ? newline + 1 : utf8Start(raw);
+    return { start: size - budget + cut, raw: raw.subarray(cut) };
+  };
+  let tail = await readTail(tailBudget), omission = markerBudget(size);
+  const gap = '  …', keysEnd = '[… end of matching lines …]';
+  const keyBudget = limit - headBytes - tail.raw.length - omission.bytes - Buffer.byteLength(`${gap}\n${keysEnd}\n`);
+  const allocation = Math.floor(keyBudget / 2) - 1, contextBudget = Math.floor(allocation / 4);
   // Each key line carries its adjacent lines for context. Keep the earliest blocks within half
   // of the budget and a rolling window of the latest blocks in the rest.
   type Line = { text: string; start: number; end: number };
@@ -229,7 +257,6 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
   let keyLines = 0, firstBytes = 0, recentBytes = 0, previous: Line | undefined;
   let pending: { before?: Line; match: Line } | undefined;
   const collect = (before: Line | undefined, match: Line, after?: Line) => {
-    const allocation = Math.floor(keyBudget / 2) - 1, contextBudget = Math.floor(allocation / 4);
     const preceding = before ? boundedText(`  ${before.text}`, contextBudget) : undefined;
     const following = after ? boundedText(`  ${after.text}`, contextBudget) : undefined;
     // The match retains half the block even when both context lines exceed the budget.
@@ -242,30 +269,32 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
       while (recent.length > 1 && recentBytes > keyBudget - firstBytes) recentBytes -= recent.shift()!.bytes;
     }
   };
-  for await (const line of lines(source, headEnd, tailStart)) {
+  for await (const line of lines(source, headEnd, tail.start)) {
     const text = render(line.bytes.toString('utf8')), matched = KEY_LINE.test(text);
+    if (matched) keyLines++;
+    if (allocation < 4) continue; // No room for a match prefix and context separators.
     // Match against the complete line, then retain only what can reach the page.
-    const current = { text: boundedText(text, keyBudget), start: line.offset, end: Math.min(tailStart, line.offset + line.bytes.length + 1) };
+    const current = { text: boundedText(text, keyBudget), start: line.offset, end: Math.min(tail.start, line.offset + line.bytes.length + 1) };
     if (pending) collect(pending.before, pending.match, current);
     pending = matched ? { before: previous, match: current } : undefined;
-    if (pending) keyLines++;
     previous = current;
   }
   if (pending) collect(pending.before, pending.match);
+  const keys = [...first, ...recent];
   if (keyLines === 0) {
     // Nothing to show from the middle: its share goes to the tail, where a failure usually ends.
-    const wide = Math.max(tailBudget, limit - headEnd);
-    tailRaw = await source.read(size - wide, wide);
-    tailCut = tailRaw.indexOf(10) + 1 || utf8Start(tailRaw);
-    tailStart = size - wide + tailCut;
+    omission = markerBudget(keyLines);
+    const wide = limit - headBytes - omission.bytes;
+    // Rendering may shrink the head, but the wider tail must not overlap its raw range.
+    tail = await readTail(Math.min(wide, size - headEnd));
   }
-  const picked = [...first.map(item => item.text), ...(keyLines > first.length + recent.length ? ['  …'] : []), ...recent.map(item => item.text)];
-  const omitted = tailStart - headEnd;
-  const marker = `[… ${formatBytes(omitted)} omitted (bytes ${headEnd}–${tailStart}), ${keyLines} matching lines; use offset or search …]`;
-  const text = [render(headBuffer.subarray(0, headEnd).toString('utf8')).replace(/\n$/, ''), marker, ...picked,
-    ...(picked.length ? ['[… end of matching lines …]'] : []), render(tailRaw.subarray(tailCut).toString('utf8'))].join('\n');
+  const omitted = tail.start - headEnd;
+  const note = omission.detailed ? marker(tail.start, keyLines) : omission.bytes === shortBytes ? shortMarker : '';
+  const text = [head, note, ...first.map(item => item.text), ...(keys.length && keyLines > keys.length ? [gap] : []),
+    ...recent.map(item => item.text), ...(keys.length ? [keysEnd] : []), boundedTail(render(tail.raw.toString('utf8')), tail.raw.length)]
+    .filter(Boolean).join('\n');
   return { text, offset: 0, nextOffset: size, totalBytes: size, endOfStream: true,
-    truncated: { head: [0, headEnd], keys: [...first, ...recent].map(item => item.range), tail: [tailStart, size], omittedBytes: omitted, keyLines } };
+    truncated: { head: [0, headEnd], keys: keys.map(item => item.range), tail: [tail.start, size], omittedBytes: omitted, keyLines } };
 }
 
 /** Line numbers are absolute (base = lines before from) unless that count is unknown; matched lines also show their byte offset for resuming. */

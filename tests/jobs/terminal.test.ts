@@ -10,6 +10,8 @@ import { CURSOR_MARKER, visibleWidth } from '@earendil-works/pi-tui';
 import { readingRows } from '../../src/ui/reading.ts';
 import { TerminalView, type TerminalExit } from '../../src/ui/terminal.ts';
 import { TerminalScreen } from '../../src/jobs/terminal/screen.ts';
+import { PtyTerminalSession } from '../../src/jobs/terminal/session.ts';
+import type { PtyProcess } from '../../src/jobs/backends/pty.ts';
 import { ViewerNavigation } from '../../src/ui/viewer/navigation.ts';
 import { JobStore } from '../../src/jobs/store.ts';
 import { agentDir, manager, owner, testShell } from '../support/jobs.ts';
@@ -21,6 +23,46 @@ async function until(check: () => boolean): Promise<void> {
   const end = Date.now() + 5000;
   while (!check()) { assert.ok(Date.now() < end, 'expected PTY output'); await sleep(20); }
 }
+
+test('PTY batches screen writes without changing output chunks or crossing device queries and exit', {timeout: 5000}, async () => {
+  const logged: string[] = [], renders: string[] = [], events: Array<[string, string]> = [];
+  const firstWrite = Promise.withResolvers<void>();
+  let emitData!: Parameters<PtyProcess['onData']>[0];
+  let emitExit!: Parameters<PtyProcess['onExit']>[0];
+  const noop = () => {};
+  // Drive the backend boundary directly: ConPTY may process queries or split reads itself.
+  const pty: PtyProcess = {
+    pid: 1, processExited: false,
+    onData: listener => { emitData = listener; return {dispose: noop}; },
+    onExit: listener => { emitExit = listener; return {dispose: noop}; },
+    write: data => events.push(['reply', data]), resize: noop, kill: noop, close: noop,
+  };
+  class RecordingSession extends PtyTerminalSession {
+    protected override renderText(text: string): Promise<void> {
+      renders.push(text); firstWrite.resolve();
+      return super.renderText(text);
+    }
+  }
+  const session = new RecordingSession({command: '', cwd: '.', sink: data => logged.push(data),
+    shellConfig: {shell: 'unused', args: [], commandTransport: 'argv'}}, () => pty);
+  try {
+    session.onData(data => events.push(['data', data]));
+    emitData('ab'); emitData('\r\ncd'); emitData('e\x1b[6n');
+    await firstWrite.promise;
+    // This burst and exit arrive while the first xterm write is in flight.
+    emitData('\x1b[5;7H'); emitData(Buffer.from('xy')); emitData('\x1b[cZ\x1b[?6n!'); emitData('tail');
+    emitExit({exitCode: 7, signal: 0});
+    assert.deepEqual(await session.exit.promise, {exitCode: 7, signal: undefined});
+    assert.deepEqual(renders, ['ab\r\ncde', '\x1b[5;7Hxy', 'Z', '!tail']);
+    assert.deepEqual(logged, ['ab', '\r\ncd', 'e', '\x1b[5;7H', 'xy', 'Z', '!', 'tail']);
+    assert.deepEqual(events, [
+      ['data', 'ab'], ['data', '\r\ncd'], ['data', 'e'], ['reply', '\x1b[2;4R'],
+      ['data', '\x1b[5;7H'], ['data', 'xy'], ['reply', '\x1b[?1;2c'],
+      ['data', 'Z'], ['reply', '\x1b[5;10R'], ['data', '!'], ['data', 'tail'],
+    ]);
+    assert.equal(session.getViewportLines()[4]?.trim(), 'xyZ!tail');
+  } finally { session.dispose(); session.releaseScreen(); }
+});
 
 test('PTY browse has no input side effects; configured input/return/transfer/detach keys preserve manager ownership', {timeout: 15000}, async () => {
   const root = agentDir(), jobs = manager(root), cwd = mkdtempSync(join(tmpdir(), 'pi-suite-term-'));

@@ -42,48 +42,61 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
   assert.equal(JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).bin.pi, 'dist/bundle/cli.js');
   for (const mode of ['fullscreen', 'regular'] as const) {
     const {root, env, snapshot} = setup(mode);
+    const frameLog = join(root, 'tui.log');
+    env.PI_TUI_WRITE_LOG = frameLog;
     const screen = new xterm.Terminal({cols: 80, rows: 30, allowProposedApi: true});
+    const frameScreen = new xterm.Terminal({cols: 80, rows: 30, allowProposedApi: true});
     const pty = createPtyProcess(process.execPath, [bin, ...args], {cwd: root, env, cols: 80, rows: 30, name: 'xterm-256color'});
-    let output = '', exited = false, exitCode: number | undefined, pendingFrame = '', frameId = 0;
-    const frames: {id: number; lines: string[]}[] = [];
-    const lines = () => Array.from({length: screen.rows}, (_, row) => screen.buffer.active.getLine(screen.buffer.active.viewportY + row)?.translateToString(true) ?? '');
+    let output = '', exited = false, exitCode: number | undefined, frameOffset = 0;
+    const frames: string[][] = [];
+    const lines = (terminal = screen) => Array.from({length: terminal.rows}, (_, row) => terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.translateToString(true) ?? '');
     const data = pty.onData(chunk => {
       output = (output + chunk).slice(-64000);
-      pendingFrame += chunk;
-      // PTY chunks can coalesce a root frame and its successor. Segment the stock
-      // host's synchronized commits, or a final-screen check would miss the flash.
+      screen.write(chunk);
+    });
+    const readFrames = async (capture = false) => {
+      // ConPTY can forward sync markers before their screen updates. Use the live
+      // PTY for screen waits, and replay Pi's writes before ConPTY alters them so
+      // the continuity check still sees every commit, even if the PTY coalesces them.
+      const log = readFileSync(frameLog, 'utf8');
       const end = '\x1b[?2026l';
       let boundary: number;
-      while ((boundary = pendingFrame.indexOf(end)) >= 0) {
-        const frame = pendingFrame.slice(0, boundary + end.length);
-        pendingFrame = pendingFrame.slice(boundary + end.length);
-        screen.write(frame, () => {
-          frames.push({id: ++frameId, lines: lines()});
-          if (frames.length > 100) frames.shift();
-        });
+      while ((boundary = log.indexOf(end, frameOffset)) >= 0) {
+        const next = boundary + end.length;
+        frameScreen.write(log.slice(frameOffset, next), capture ? () => frames.push(lines(frameScreen)) : undefined);
+        frameOffset = next;
       }
-    });
+      await new Promise<void>(done => frameScreen.write('', done));
+    };
+    const resize = async (cols: number, rows: number) => {
+      await readFrames();
+      screen.resize(cols, rows); frameScreen.resize(cols, rows); pty.resize(cols, rows);
+    };
     const exit = pty.onExit(event => {exited = true; exitCode = event.exitCode;});
     const responses = screen.onData(data => pty.write(data));
     const visible = (text: string) => lines().some(line => line.includes(text));
-    const waitFor = async (label: string, predicate: () => boolean) => {
+    const waitFor = async (label: string, predicate: () => boolean | Promise<boolean>) => {
       const deadline = Date.now() + 15000;
-      while (!predicate()) {
+      while (!await predicate()) {
         assert.equal(exited, false, `${mode}: exited waiting for ${label}\n${output.slice(-6000)}`);
         assert.ok(Date.now() < deadline, `${mode}: timed out waiting for ${label}\n${lines().join('\n')}\n${output.slice(-2000)}`);
         await pause();
       }
     };
-    const checkReadingFrames = async (after: number) => {
-      await new Promise<void>(done => screen.write('', done));
-      const commits = frames.filter(frame => frame.id > after);
-      assert.ok(commits.length, 'navigation must paint at least one committed frame');
-      for (const frame of commits) {
-        const browser = frame.lines.some(line => line.includes('Subagents ▸'));
-        const reader = frame.lines.some(line => line.includes('CLI_CHILD') && line.includes('completed'))
-          && frame.lines.some(line => line.includes('following') || line.includes('paused'));
-        assert.ok(browser || reader, `${mode}: root/blank flash in navigation frame ${frame.id}\n${frame.lines.join('\n')}`);
+    const checkReadingFrames = async (expected: string) => {
+      // The live terminal and file are read independently; wait for the target
+      // commit in the replay before asserting every intermediate frame.
+      await waitFor(`committed ${expected}`, async () => {
+        await readFrames(true);
+        return frames.at(-1)?.some(line => line.includes(expected)) === true;
+      });
+      for (const [index, frame] of frames.entries()) {
+        const browser = frame.some(line => line.includes('Subagents ▸'));
+        const reader = frame.some(line => line.includes('CLI_CHILD') && line.includes('completed'))
+          && frame.some(line => line.includes('following') || line.includes('paused'));
+        assert.ok(browser || reader, `${mode}: root/blank flash in navigation frame ${index + 1}\n${frame.join('\n')}`);
       }
+      frames.length = 0;
     };
     try {
       await waitFor('startup', () => !!snapshot());
@@ -94,11 +107,11 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
         const header = `${title} ▸`;
         pty.write(`/${command}\r`); await waitFor(command, () => visible(header));
         if (command === 'subagents') {
-          const typesFrame = frameId;
+          await readFrames();
           pty.write('\x1b[D'); await pause();
           assert.ok(visible('Subagents ▸ Runs'), 'one Left on Runs does not leave the first tab');
           pty.write('\x1b[C'); await waitFor('Right opens Types', () => visible('Subagents ▸ Types'));
-          await checkReadingFrames(typesFrame);
+          await checkReadingFrames('Subagents ▸ Types');
           for (const key of ['\r', 'c']) {
             pty.write(key); await waitFor('visible model picker above Types', () => visible('Filter:') && visible('No override'));
             pty.write('zqxv-no-such-cli-model'); await waitFor('model picker has input focus', () => visible('No matching items'));
@@ -107,31 +120,29 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
           pty.write('c'); await waitFor('reopened model picker', () => visible('Filter:') && visible('No override'));
           pty.write('\r'); await waitFor('thinking picker after model selection', () => visible('No override') && !visible('Filter:'));
           pty.write('\x1b'); await waitFor('Types after thinking cancel', () => visible('Subagents ▸ Types') && !visible('No override'));
-          const runsFrame = frameId;
+          await readFrames();
           pty.write('\x1b[D'); await waitFor('Left returns to Runs', () => visible('Subagents ▸ Runs'));
-          await checkReadingFrames(runsFrame);
-          const wrapFrame = frameId;
+          await checkReadingFrames('Subagents ▸ Runs');
           pty.write('['); await waitFor('[ wraps to Workflows', () => visible('Subagents ▸ Workflows'));
           pty.write('\x1b[D'); await waitFor('Left opens Schedules', () => visible('Subagents ▸ Schedules'));
           pty.write(']'); await waitFor('] opens Workflows', () => visible('Subagents ▸ Workflows'));
           pty.write('\x1b[C'); await waitFor('Right wraps to Runs', () => visible('Subagents ▸ Runs'));
-          await checkReadingFrames(wrapFrame);
-          const entering = frameId;
+          await checkReadingFrames('Subagents ▸ Runs');
           pty.write('\r'); await waitFor('child transcript tail', () => visible('Child history paragraph'));
-          await checkReadingFrames(entering);
-          screen.resize(120, 40); pty.resize(120, 40);
+          await checkReadingFrames('Child history paragraph');
+          await resize(120, 40);
           await waitFor('single-line reader metadata', () => lines().some(line => line.includes('CLI_CHILD') && line.includes('completed') && line.includes('following')));
           const information = lines().findIndex(line => line.includes('CLI_CHILD') && line.includes('completed') && line.includes('following'));
           assert.ok(lines()[information + 1]?.trim(), 'one-line information must be followed by actions, not a reserved blank');
-          screen.resize(80, 30); pty.resize(80, 30); await waitFor('reader resize', () => visible('Child history paragraph'));
+          await resize(80, 30); await waitFor('reader resize', () => visible('Child history paragraph'));
           pty.write('/'); await waitFor('native reader search', () => lines().some(line => line.trim() === '>'));
           pty.write('CLI_CHILD_DONE\r'); await waitFor('search result', () => visible('CLI_CHILD_DONE') && !lines().some(line => line.startsWith('>')));
           pty.write('\x1b[H'); await waitFor('tool at top', () => visible('printf'));
           pty.write('o'); await waitFor('keyboard tool expansion', () => visible('CLI_TOOL_LINE_13'));
           assert.equal(visible('new output'), false, 'tool expansion is not provider output');
-          const returning = frameId;
+          await readFrames();
           pty.write('\x1b'); await waitFor('return to run list', () => visible(header));
-          await checkReadingFrames(returning);
+          await checkReadingFrames(header);
         } else if (command === 'jobs') {
           pty.write('\r'); await waitFor('job output viewer', () => !visible(header) && visible('previous bytes') && visible('CLI_STDOUT'));
           pty.write('\x1b'); await waitFor('return to jobs list', () => visible(header));
@@ -143,8 +154,8 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
       const source = snapshot()!.sessionId;
       pty.write('/clone\r'); await waitFor('ordinary clone', () => snapshot()?.sessionId !== source && snapshot()?.calls === 0);
       pty.write('/tasks\r'); await waitFor('persisted task seed', () => visible('Tasks ▸') && visible('CLI_TASK'));
-      screen.resize(40, 24); pty.resize(40, 24); await waitFor('narrow resize', () => visible('Tasks ▸'));
-      screen.resize(120, 40); pty.resize(120, 40); await waitFor('wide resize', () => visible('Tasks ▸'));
+      await resize(40, 24); await waitFor('narrow resize', () => visible('Tasks ▸'));
+      await resize(120, 40); await waitFor('wide resize', () => visible('Tasks ▸'));
       pty.write('\x1b'); await waitFor('closed resized page', () => !visible('Tasks ▸'));
       pty.write('after clone\r'); await waitFor('normal post-clone request', () => snapshot()?.calls === 1 && snapshot()?.idle === true);
       pty.write('/cli-live\r'); await waitFor('real active child', () => snapshot()?.reason === 'live');
@@ -202,7 +213,7 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
       if (!exited) {
         pty.kill(); const deadline = Date.now() + 3000; while (!exited && Date.now() < deadline) await pause();
       }
-      responses.dispose(); data.dispose(); exit.dispose(); pty.close(); screen.dispose(); rmSync(root, {recursive: true, force: true});
+      responses.dispose(); data.dispose(); exit.dispose(); pty.close(); screen.dispose(); frameScreen.dispose(); rmSync(root, {recursive: true, force: true});
     }
   }
 });
@@ -418,6 +429,8 @@ test('official CLI shares command roles across native calls, ToolCommand and Job
       writeFileSync(join(user, 'pi-suite.json'), JSON.stringify({ui: {highlightBuiltinCommands: false}}));
       pty.write('/reload\r');
       await waitFor('native history after disabled/reload', () => hasColor('node', 'toolTitle', true));
+      // History can repaint while the reload box still owns focus and would swallow Ctrl+O.
+      await waitFor('reload finished', () => visible('Reloaded keybindings'));
       pty.write('\x0f'); await waitFor('ToolCommand remains enhanced after disabled/reload', () => visible('command:') && hasColor('node', 'syntaxFunction'));
       assert.doesNotMatch(output, /TypeError|Extension errors/);
       pty.write('/exit\r'); await waitFor('normal quit', () => exited);

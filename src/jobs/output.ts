@@ -42,7 +42,7 @@ export async function readJobLog(manager: Pick<JobReader, 'logPath'>, job: JobSu
   } finally { await source.close(); }
 }
 
-const PREVIEW_BYTES = 2048, PREVIEW_SECONDARY = 512, PREVIEW_LABEL = 16;
+const PREVIEW_BYTES = 2048, PREVIEW_SECONDARY = 512;
 /**
  * Collected before publishing the terminal state, so one boundary gets the complete notice.
  * A failed, signalled or stopped pipe job leads with stderr, otherwise stdout leads. The other
@@ -57,9 +57,10 @@ export async function outputPreview(manager: Pick<JobReader, 'logPath'>, job: Jo
   const [lead, other]: Stream[] = failed ? ['stderr', 'stdout'] : ['stdout', 'stderr'];
   const second = await readJobLog(manager, job, other, {limitBytes: PREVIEW_SECONDARY});
   const secondText = second.text.trim() ? `${other}:\n${second.text}` : undefined;
-  const room = PREVIEW_BYTES - (secondText === undefined ? 0 : Buffer.byteLength(secondText) + 1) - PREVIEW_LABEL;
-  const first = await readJobLog(manager, job, lead, {limitBytes: Math.max(PREVIEW_SECONDARY, room)});
-  const firstText = first.text.trim() ? `${lead}:\n${first.text}` : undefined;
+  const label = `${lead}:\n`;
+  const room = PREVIEW_BYTES - Buffer.byteLength(label) - (secondText === undefined ? 0 : Buffer.byteLength(secondText) + 1);
+  const first = await readJobLog(manager, job, lead, {limitBytes: room});
+  const firstText = first.text.trim() ? label + first.text : undefined;
   const ordered = lead === 'stdout' ? [firstText, secondText] : [secondText, firstText];
-  return boundedText(ordered.filter(part => part !== undefined).join('\n'), PREVIEW_BYTES);
+  return ordered.filter(part => part !== undefined).join('\n');
 }

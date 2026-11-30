@@ -89,6 +89,8 @@ The terminal view shows the PTY's live screen with colors, cursor and scrollback
 
 While you have input control, model writes return `USER_CONTROL` and hands-free updates and quiet stopping pause. Leaving the view always hands control back to the model. Keys you type are logged like `sensitive` input: time, source and byte count only.
 
+When output arrives quickly, the screen renders it in batches while the output log still records text in arrival order.
+
 When a PTY job ends, its final screen and up to 1000 lines of scrollback are saved, so the screen can still be viewed after Pi restarts. Records without a saved screen show `Logs only`.
 
 `job_read` on a PTY returns visible text: carriage-return overwrites and line edits are applied and password echo is masked, but full-screen layouts are not rebuilt into a 2-D image. `offset` values still refer to raw log bytes.

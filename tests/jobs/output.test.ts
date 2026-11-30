@@ -60,3 +60,21 @@ test('a failed pipe job previews stderr first within the same 2048 bytes; a succ
     assert.equal((await jobs.wait(quiet.id)).outputPreview, 'stdout:\nonly-out\n');
   } finally { await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
 });
+
+test('a failed pipe preview keeps the complete last stderr line at the byte-budget boundary', {timeout: 20000}, async () => {
+  const root = agentDir(), jobs = manager(root);
+  const prefix = 'stdout:\nout-ok\n\nstderr:\n', limit = 2048 - Buffer.byteLength(prefix);
+  const last = '最终诊断: failed\n', row = 'progress 中文\n';
+  try {
+    for (const size of [limit - 1, limit, limit + 1]) {
+      const padding = size - Buffer.byteLength(last) - 1, rowBytes = Buffer.byteLength(row);
+      const output = row.repeat(Math.floor(padding / rowBytes)) + '.'.repeat(padding % rowBytes) + '\n' + last;
+      const script = `process.stdout.write('out-ok\\n'); process.stderr.write(${JSON.stringify(output)}); process.exitCode = 1;`;
+      const job = await jobs.start({...owner, cwd: root, command: [process.execPath, '-e', script].map(shellArgument).join(' ')}, testShell());
+      const failed = await jobs.wait(job.id), preview = failed.outputPreview!;
+      assert.equal(readFileSync(jobs.logPath(failed, 'stderr')).length, size);
+      assert.ok(Buffer.byteLength(preview) <= 2048 && preview.endsWith(last), `preview for ${size} stderr bytes`);
+      if (size <= limit) assert.equal(preview, prefix + output);
+    }
+  } finally { await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
+});
