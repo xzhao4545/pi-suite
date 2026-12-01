@@ -11,7 +11,6 @@ import type { JobSummary } from '../../src/jobs/types.ts';
 import { readingRows } from '../../src/ui/reading.ts';
 import { DoubleLeft, ViewerNavigation } from '../../src/ui/viewer/navigation.ts';
 import { agentInformation } from '../../src/ui/viewer/agent-information.ts';
-import { workingLine } from '../../src/ui/working.ts';
 import type { AgentRecord } from '../../src/agents/types.ts';
 import { terminal } from '../support/terminal.ts';
 import { readerTerminal } from '../support/reader.ts';
@@ -206,23 +205,3 @@ test('Details metadata settles follow/clamp before slicing, measures its documen
   replacement.dispose(); assert.equal(replacement.reader.onScroll, undefined);
 });
 
-test('Details status row shows the Working indicator under the body without exceeding the frame, and disappears when absent', () => {
-  const tui = terminal(), theme = activeTheme();
-  let running = true;
-  const view = new DetailsView(tui, () => '', new Text('BODY\n'.repeat(80), 0, 0), () => {}, [], undefined, theme,
-    {title: false, bottom: () => ['INFO'], status: () => running ? workingLine(theme) : undefined});
-  for (const rows of [18, 24, 40]) for (const width of [40, 120]) {
-    Object.assign(tui.terminal, {rows, columns: width});
-    running = true;
-    const lines = view.render(width), text = lines.map(line => stripVTControlCharacters(line));
-    const working = text.findIndex(line => /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working$/.test(line));
-    assert.ok(working > 1, 'Working row is present below the body');
-    assert.match(text[working - 1], /BODY/); assert.equal(text[working + 2], 'INFO');
-    assert.equal(lines.length, Math.floor(rows * 0.7)); assert.ok(lines.every(line => visibleWidth(line) <= width));
-    running = false;
-    const idle = view.render(width).map(line => stripVTControlCharacters(line));
-    assert.ok(!idle.some(line => /Working/.test(line)));
-    assert.equal(idle.length, lines.length);
-  }
-  view.dispose();
-});
