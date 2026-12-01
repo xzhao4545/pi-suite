@@ -99,7 +99,7 @@ The transcript uses Pi's own message and tool components. Extra keys there:
 | `d` | Details: agent ID, `model · thinking`, permissions, usage, cache hit rate and errors. Output starts collapsed to a one-line summary; `e` expands it with Markdown rendering, `e` again collapses it. |
 | `m`, `j`, `c`, `b`, `x` | As in the list. |
 
-The transcript follows new output while you are at the bottom. Scrolling up pauses following; End resumes it. The message editor is Pi's multi-line editor: Enter sends, Shift+Enter or Ctrl+J inserts a newline, and Esc cancels editing without stopping the run.
+The transcript follows new output while you are at the bottom. Scrolling up pauses following; End resumes it. The message editor is Pi's multi-line editor: Enter sends, Shift+Enter or Ctrl+J inserts a newline, and Esc cancels editing without stopping the run. When the page shows an agent's latest run, sending a message in the page or resuming the finished agent from another entry point switches the page in place to the new run, which keeps showing its output and the Working line. An older run opened from the run history with `r` stays pinned to that run: it does not follow and cannot receive messages.
 
 The Types page lists every type, including disabled ones (● enabled, ○ disabled), with model and thinking. Enter or `c` sets the type's default model and thinking. `d` enables or disables the type, and `u` (Use definition) removes the enabled override. See [Types and models](types-and-models.md).
 

@@ -80,6 +80,8 @@ Agents 行显示 `名称 (modelId) · 状态 · 耗时 · ↑输入 ↓输出 ·
 
 首次打开可读的 run 时，从最后一页开始跟随。活动和结束记录、失败或停止的记录以及只读历史均用这个起始位置。子页返回时保留同一阅读器的跟随、搜索、滚动和展开状态；run 结算也不重置。正文用 child 的实际工作目录渲染。工具优先用该 run 的定义，缺失时查 Suite 登记，再按 [原生 Transcript](../ui/index.md#transcript) 回退。多条工具消息可同时流式更新；即使最后一条未变，较早的流式输出仍刷新。滚动、搜索、新输出提示和鼠标限制见 [ScrollView](../ui/index.md#scrollview) 与 [终端交互](../ui/terminal.md#原生阅读与鼠标)。
 
+从 Dock 或 Runs 打开 agent 的最新 run 时，Transcript 跟随该 agent 的最新 run：无论由页内消息、`agent_send`、`@mention` 还是其他入口恢复出新 run，页面都就地切换到新 run，继续显示其输出和 Working 行，阅读器的滚动、搜索和展开状态不变；嵌套页期间产生的新 run 在返回时已同步。切换时持有新 run 并释放旧 run，嵌套页期间也保持持有。新 run 的 transcript 无法读取时通知一次错误并保留最后一次成功显示的内容。从 `r` 的 run 历史打开较旧的 run 时固定在该 run，不跟随，也不接收消息。
+
 Transcript 没有长标题，运行信息在 [底部信息栏](../ui/index.md#查看器底部与退出)。根浏览与全屏阅读的尺寸、切页冻结帧、视口及 footer 恢复见 [阅读 overlay](../ui/index.md#阅读-overlay)。
 
 | 键 | 操作 |
@@ -98,7 +100,7 @@ Enter 不发送消息，也不执行停止。查看器保留内存 transcript �
 
 1. 在 Runs 或 Transcript 按 `m`，在原视图底部打开 Pi 的多行编辑器。提示显示目标名称或待答问题。默认 Enter 发送、Shift+Enter 或 Ctrl+J 换行；实际键位取宿主绑定。支持中文、粘贴、撤销和原生光标。编辑或搜索时，键盘输入不触发查看器动作。
 2. 提示为 `Message <名称>: `（活动 run）、`Resume <名称>: `（已结束 run）或 `Answer parent question: `（待答问题）。提交时再次检查所选 run：只向该 agent 的最新 run 发送，且该 run 须当前分支可见、非只读。活动 run 须已开始且不在停止中；已结算的 run 在该 agent 没有停止操作进行时恢复为新的 run。旧 run 的草稿不转给下一次执行。workflow child 的消息仅用于回答当前可见的挂起问题。
-3. 成功后显示 `answered`、`steered`、`queued` 或 `resumed`，保持原视图和阅读位置。不在底部时不会跳回底部。空白提交、Esc、草稿重试和发送中的行为见 [输入与选择](../ui/index.md#输入与选择)。
+3. 成功后显示 `answered`、`steered`、`queued` 或 `resumed`，保持原视图和阅读位置。不在底部时不会跳回底部；仅在 Transcript 内发送并得到 `resumed` 时，阅读器滚到底部以跟随新 run。空白提交、Esc、草稿重试和发送中的行为见 [输入与选择](../ui/index.md#输入与选择)。
 
 ### 所属 Jobs
 

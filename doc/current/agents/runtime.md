@@ -189,7 +189,7 @@ AgentManager 每 60 秒检查一次已结算的 run。结束超过 10 分钟且�
 以下情况阻止回收：
 
 - 结果尚未消费且需要通知：顶级 run 的结果一直保留到送达，主会话离开期间也一样；嵌套 run 只在其父 run 尚未结算时保留；顶层 workflow child 的结果由 workflow 宿主消费，不阻止回收。
-- 查看器正在阅读该 run（`retain`），包括其中的消息输入、模型选择和 Jobs 往返。
+- 查看器正在阅读该 run（`retain`），包括其中的消息输入、模型选择和 Jobs 往返。查看器跟随 agent 的最新 run 切换时，先持有新 run 再释放旧 run；嵌套页期间订阅保留、持有关系照常同步，因此新 run 的内存 transcript 不会在嵌套页停留超过 10 分钟后被回收。
 - 运行中的 workflow 保留自己的 child，用于查看、续接和清理。
 
 回收后，持久 transcript 仍按 sessionFile 和 endLeafId 读取并可恢复；非持久 transcript 返回 HISTORY_UNAVAILABLE，不能恢复。记录与结果仍可查询，遗留 job 仍按 run 和祖先 ID 清理。

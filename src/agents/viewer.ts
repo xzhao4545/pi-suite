@@ -16,6 +16,7 @@ import { isActive as jobActive } from '../jobs/state.ts';
 import { ViewerNavigation } from '../ui/viewer/navigation.ts';
 import { agentInformation } from '../ui/viewer/agent-information.ts';
 import { WORKING_INTERVAL_MS, workingLine } from '../ui/working.ts';
+import { PresentationTicker } from '../ui/ticker.ts';
 import { agentDetails } from './viewer-info.ts';
 import { showDetails } from '../ui/details.ts';
 import { displayName as jobName, jobCompactStatus, jobLabel, jobStatus } from '../jobs/index.ts';
@@ -55,12 +56,12 @@ export async function showAgentJobs(ctx: ExtensionContext, deps: AgentJobViewer,
   } } finally { release(); }
 }
 
-export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope'>, id: string, runId: string, readonly: boolean) {
-  const get = () => agents.manager.get(id, runId);
+export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope'>, id: string, runId: () => string, readonly: boolean) {
+  const get = () => agents.manager.get(id, runId());
   const canStop = () => { const run = get().run; return Boolean(!readonly && run && !run.settled && active(run.record.state) && run.record.state !== 'stopping'); };
   const canMessage = () => {
     const { record, run } = get(), scope = agents.scope(ctx);
-    if (readonly || agents.manager.get(id).record.runId !== runId) return false;
+    if (readonly || agents.manager.get(id).record.runId !== record.runId) return false;
     if (!run || run.settled) return !active(record.state) && !agents.manager.isStopping(id) && agents.manager.visible(record, scope);
     // The public state can still say running while the SDK session is closing.
     if (!active(run.record.state) || run.record.state === 'queued' || run.record.state === 'stopping') return false;
@@ -70,15 +71,15 @@ export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 
 }
 
 export function agentMessage(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope' | 'admitSend'>, id: string, runId: string,
-  readonly: boolean, config: () => SuiteConfig, sent?: () => void): InlineRequest {
-  const {get, canMessage} = agentControls(ctx, agents, id, runId, readonly);
+  readonly: boolean, config: () => SuiteConfig, sent?: (result: Awaited<ReturnType<AgentsModule['manager']['send']>>) => void): InlineRequest {
+  const {get, canMessage} = agentControls(ctx, agents, id, () => runId, readonly);
   const {record, run} = get();
   const prompt = run?.question ? 'Answer parent question: ' : active(record.state) ? `Message ${record.name}: ` : `Resume ${record.name}: `;
   return {multiline: true, prompt, submit: async message => {
     // The composer can outlive a run; never send an old reader's input to its successor.
     if (!canMessage()) throw new Error('This run no longer accepts messages');
     const result = await agents.admitSend(id).send(id, message, agents.scope(ctx), config());
-    sent?.();
+    sent?.(result);
     return `${record.name}: ${result.action}`;
   }};
 }
@@ -98,28 +99,43 @@ export const showAgent = (...args: Parameters<typeof readAgent>): Promise<void> 
   withReadingScreen(args[0], () => readAgent(...args));
 
 async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope' | 'renderer' | 'customRendererLookup' | 'admitSend'>, dock: Dock, id: string, runId: string, config: () => SuiteConfig, readonly = false, jobs?: AgentJobViewer, navigation = new ViewerNavigation()): Promise<void> {
-  const release = agents.manager.retain(runId);
+  const { manager } = agents;
+  // Only a reader opened on the latest run follows successors; history stays pinned.
+  const follow = manager.get(id).record.runId === runId;
+  let release = manager.retain(runId);
   let content: Transcript | undefined, reader: ScrollView | undefined;
-  const { get, canStop, canMessage } = agentControls(ctx, agents, id, runId, readonly);
+  let revision: ReturnType<typeof transcript> = [], transcriptError: string | undefined;
+  const { get, canStop, canMessage } = agentControls(ctx, agents, id, () => runId, readonly);
+  const syncRun = () => {
+    if (!follow) return;
+    const latest = manager.get(id).record.runId;
+    if (latest === runId) return;
+    const releaseNext = manager.retain(latest);
+    release(); release = releaseNext; runId = latest;
+    transcriptError = undefined;
+  };
+  const suiteLookup = agents.customRendererLookup();
+  // Look up the current child lazily: a successor may still be binding its extensions.
+  const lookup = {
+    getMessageRenderer: (type: string) => (get().run?.customRenderers ?? suiteLookup).getMessageRenderer(type),
+    getEntryRenderer: (type: string) => (get().run?.customRenderers ?? suiteLookup).getEntryRenderer(type),
+  };
+  let refresh: (() => void) | undefined;
+  // Keep the run lease current even while a nested page owns the screen.
+  const unsubscribe = manager.subscribe(() => { syncRun(); refresh?.(); });
   try { for (; !navigation.closed;) {
-    const { run } = get();
-    const suiteLookup = agents.customRendererLookup();
-    // A reader can open while the child is still binding its extensions.
-    const lookup = {
-      getMessageRenderer: (type: string) => (run?.customRenderers ?? suiteLookup).getMessageRenderer(type),
-      getEntryRenderer: (type: string) => (run?.customRenderers ?? suiteLookup).getEntryRenderer(type),
-    };
+    syncRun();
     dock.setDetail(true);
     let action: 'model' | 'stop' | 'jobs' | 'details' | undefined;
     try {
       await openReading<void>(ctx, (tui, theme, keys, done) => {
-        content ??= new Transcript(tui, get().record.cwd, name => run?.renderers?.get(name) ?? agents.renderer(name), { theme, ...lookup });
-        content.setEntries(transcript(get().record, get().run));
-        const view = new DetailsView(tui, () => '', content, done, [
-          { key: 'm', label: 'Message', available: canMessage, input: () => agentMessage(ctx, agents, id, runId, readonly, config) },
+        const body = content ??= new Transcript(tui, get().record.cwd, name => get().run?.renderers?.get(name) ?? agents.renderer(name), { theme, ...lookup });
+        const view = new DetailsView(tui, () => '', body, done, [
+          { key: 'm', label: 'Message', available: canMessage, input: () => agentMessage(ctx, agents, id, runId, readonly, config,
+            ({action}) => { if (action === 'resumed') view.reader.follow(); }) },
           { key: 'd', label: 'Details', run: () => { action = 'details'; done(); } },
-          { key: 'o', label: 'Tools', run: () => { content!.toggleTools(); view.invalidate(); } },
-          { key: 'h', label: 'Thinking', run: () => { content!.toggleThinking(); view.invalidate(); } },
+          { key: 'o', label: 'Tools', run: () => { body.toggleTools(); view.invalidate(); } },
+          { key: 'h', label: 'Thinking', run: () => { body.toggleThinking(); view.invalidate(); } },
           { key: 'j', label: 'Jobs', available: () => jobs !== undefined, run: () => { action = 'jobs'; done(); } },
           { key: 'c', label: 'Model / thinking', available: () => !readonly, run: () => { action = 'model'; done(); } },
           { label: 'Background', key: 'b', available: () => !readonly && agents.manager.canSendToBackground(id, runId), run: () => { agents.manager.sendToBackground(id, runId); } },
@@ -128,27 +144,31 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
           bottom: width => agentInformation(get().record, Boolean(get().run?.question), readonly, view.reader, width, theme),
           status: () => ['starting', 'running'].includes(get().record.state) ? workingLine(theme) : undefined});
         if (!reader) view.reader.follow();
-        view.reader.setContent(content);
         reader = view.reader;
-        let revision = transcript(get().record, get().run);
-        const refresh = () => {
-          const { record, run } = get(), entries = transcript(record, run);
+        const clock = new PresentationTicker(() => true, () => tui.requestRender(), WORKING_INTERVAL_MS);
+        refresh = () => {
+          const { record, run } = get();
+          let entries: ReturnType<typeof transcript> | undefined;
+          try { entries = transcript(record, run); transcriptError = undefined; }
+          catch (error) {
+            // An unreadable saved transcript must not break synchronous manager notifications.
+            const message = error instanceof Error ? error.message : String(error);
+            if (transcriptError !== message) ctx.ui.notify(message, 'error');
+            transcriptError = message;
+          }
           // Several tools can stream concurrently. Compare every immutable entry identity,
           // since an unchanged last tool result says nothing about an earlier live tail.
-          if (entries.length !== revision.length || entries.some((entry, index) => entry !== revision[index])) {
+          if (entries && (entries.length !== revision.length || entries.some((entry, index) => entry !== revision[index]))) {
             revision = entries;
             view.reader.markNewOutput();
-            content!.setEntries(entries); view.reader.setContent(content!);
+            body.setEntries(entries); view.reader.setContent(body);
           }
+          clock.update(active(record.state));
           tui.requestRender();
         };
-        const unsubscribe = agents.manager.subscribe(refresh);
-        const clock = active(get().record.state) ? setInterval(() => {
-          if (!active(get().record.state)) clearInterval(clock);
-          tui.requestRender();
-        }, WORKING_INTERVAL_MS).unref() : undefined;
+        refresh();
         const dispose = view.dispose.bind(view);
-        return Object.assign(view, { dispose: () => {dispose(); unsubscribe(); clearInterval(clock);} });
+        return Object.assign(view, { dispose: () => {refresh = undefined; clock.stop(); dispose();} });
       });
     } finally { dock.setDetail(false); }
     if (!action || navigation.closed) return;
@@ -158,5 +178,5 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
       if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}), 'text', navigation);
       else if (action !== 'stop' || canStop()) await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
-  } } finally { release(); }
+  } } finally { unsubscribe(); release(); }
 }

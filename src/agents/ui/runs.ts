@@ -90,7 +90,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
         },
         actions: (item, done) => {
           const runs = displayed.get(item.value)!, [record] = runs;
-          const readOnly = readonly(record), controls = agentControls(ctx, agents, record.id, record.runId, readOnly);
+          const readOnly = readonly(record), controls = agentControls(ctx, agents, record.id, () => record.runId, readOnly);
           const run = (value: string) => () => { action = value; done(item.value); };
           const pending = record.state === 'queued';
           return [

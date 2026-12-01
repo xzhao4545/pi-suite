@@ -99,7 +99,7 @@ Workspace 范围中来自其他会话或其他分支的记录标为 **Read only*
 | `d` | 详情：子代理 ID、`model · thinking`、权限、用量、缓存命中率和错误。Output 默认折叠为一行摘要，按 `e` 展开并按 Markdown 渲染，再按 `e` 收起。 |
 | `m`、`j`、`c`、`b`、`x` | 同列表。 |
 
-停留在底部时，对话记录会跟随新输出；向上滚动暂停跟随，End 恢复。消息编辑器是 Pi 的多行编辑器：Enter 发送，Shift+Enter 或 Ctrl+J 换行，Esc 取消编辑但不停止运行。
+停留在底部时，对话记录会跟随新输出；向上滚动暂停跟随，End 恢复。消息编辑器是 Pi 的多行编辑器：Enter 发送，Shift+Enter 或 Ctrl+J 换行，Esc 取消编辑但不停止运行。打开的是 agent 的最新 run 时，在页内发送消息或从其他入口恢复已结束的 agent，页面会就地切换到新 run，继续显示输出和 Working 行；从 `r` 的运行历史打开较旧的 run 时，页面固定在该 run，不跟随也不能发送消息。
 
 Types 页列出全部类型，包括已禁用的类型（● 启用，○ 禁用），并显示模型和 thinking。Enter 或 `c` 设置该类型的默认模型和 thinking；`d` 启用或禁用该类型；`u`（Use definition）删除启用状态的覆盖。见 [类型与模型](types-and-models.md)。
 

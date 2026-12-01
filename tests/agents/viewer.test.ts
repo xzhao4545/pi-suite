@@ -169,7 +169,7 @@ test('viewer refreshes every streaming identity in child cwd and refuses late in
       view.handleInput('late viewer message'); view.handleInput('\r');
       await new Promise(resolve => setImmediate(resolve));
       assert.match(view.render(120).map(stripVTControlCharacters).join('\n'), /no longer accepts messages/);
-      assert.ok(!visibleActions(view).includes('Message')); assert.ok(!visibleActions(view).includes('Stop subtree'));
+      assert.ok(visibleActions(view).includes('Message')); assert.ok(visibleActions(view).includes('Stop subtree'));
       view.handleInput('x'); view.handleInput('x'); assert.equal(resumed.run.controller.signal.aborted, false);
       assert.match(view.render(120).map(stripVTControlCharacters).join('\n'), /late viewer message/);
       view.handleInput('\x1b'); view.handleInput('\x1b');
@@ -179,4 +179,49 @@ test('viewer refreshes every streaming identity in child cwd and refuses late in
     assert.equal(h.faux.state.callCount, 2); assert.ok(!h.notices.some(notice => /no longer accepts messages/.test(notice.text)));
     resumedGate.resolve(); await resumed!.run.done.promise;
   } finally { gate.resolve(); resumedGate.resolve(); await h.cleanup(); }
+});
+
+test('viewer follows local and external resumes in place but keeps older history pinned', {timeout: 15000}, async () => {
+  const h = await setup(), gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
+  const {manager} = h, config = {...h.config, agents: {...h.config.agents, persistSessions: false}};
+  try {
+    h.faux.setResponses([fauxAssistantMessage('initial output'),
+      async () => { entered.resolve(); await gate.promise; return fauxAssistantMessage('local output'); },
+      fauxAssistantMessage('external output'), fauxAssistantMessage('newest output')]);
+    const scope = (ctx: ExtensionContext) => ({ctx});
+    const first = await manager.start({prompt: 'first prompt', background: false}, scope(h.ctx), config);
+    const {id, runId, state} = await first.done.promise;
+    assert.equal(state, 'completed');
+    const steps = [async (view: DetailsView) => {
+      view.handleInput('\x1b[H'); assert.equal(view.reader.following, false);
+      view.handleInput('m'); view.handleInput('local resume'); view.handleInput('\r');
+      await entered.promise;
+      const local = manager.get(id).run!;
+      assert.notEqual(local.record.runId, runId);
+      assert.match(stripVTControlCharacters(view.render(120).join('\n')), /Working/);
+      assert.ok(visibleActions(view).includes('Message'));
+      assert.equal(view.reader.following, true);
+      gate.resolve(); await local.done.promise;
+      assert.match(text(view), /initial output[\s\S]*local output/);
+      assert.doesNotMatch(stripVTControlCharacters(view.render(120).join('\n')), /Working/);
+
+      view.handleInput('\x1b[H');
+      const external = await manager.send(id, 'external resume', scope(h.ctx), config);
+      assert.equal(external.action, 'resumed'); await external.run.done.promise;
+      assert.match(text(view), /external output/);
+      assert.equal(view.reader.following, false); assert.equal(view.reader.hasNewOutput, true);
+      assert.ok(visibleActions(view).includes('Message')); view.handleInput('\x1b');
+    }, async (view: DetailsView) => {
+      assert.ok(!visibleActions(view).includes('Message'));
+      const next = await manager.send(id, 'another external resume', scope(h.ctx), config);
+      assert.equal(next.action, 'resumed'); await next.run.done.promise;
+      assert.match(text(view), /initial output/);
+      assert.doesNotMatch(text(view), /local output|external output|newest output/);
+      view.handleInput('m'); assert.equal(view.textInputActive, false); view.handleInput('\x1b');
+    }];
+    const ctx = scripted(h.ctx, steps), agents = {manager, admitSend: () => manager, ...renderers, scope};
+    await showAgent(ctx, agents, new Dock(), id, runId, () => config);
+    await showAgent(ctx, agents, new Dock(), id, runId, () => config);
+    assert.equal(steps.length, 0);
+  } finally { gate.resolve(); await h.cleanup(); }
 });
