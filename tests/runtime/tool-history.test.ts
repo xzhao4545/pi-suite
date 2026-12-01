@@ -112,7 +112,8 @@ test('actual loader resolves historical renderers before binding, during reload 
       assert.equal(collapsed.length, 1); assert.match(collapsed[0], /History reviewer/); assert.doesNotMatch(collapsed[0], /agent_/);
       agent.setExpanded(true);
       const expanded = agent.render(120).map(stripVTControlCharacters).filter(line => line.trim());
-      assert.match(expanded[0], /History reviewer/); assert.match(expanded.join('\n'), /agent_00000001/);
+      assert.match(expanded[0], /History reviewer/);
+      if (name === 'agent_get') assert.match(expanded.join('\n'), /agent_00000001/);
     }
     const listLines = list.render(120).map(stripVTControlCharacters);
     assert.equal(listLines.length, 4); assert.doesNotMatch(listLines.join('\n'), /^\s*─+\s*$/m);

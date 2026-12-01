@@ -1,7 +1,7 @@
 import type { EntryRenderer } from '@earendil-works/pi-coding-agent';
 import { toolRenderers, stateLine } from '../../ui/tool-render.ts';
 import { decodeWorkflowEntry, taskFromEntry, type WorkflowEntryData } from './entry.ts';
-import { findWorkflowTask } from './manager.ts';
+import { findWorkflowTask } from '../registry.ts';
 import type { WorkflowTask } from './task.ts';
 import { WorkflowProgress, workflowLine, workflowToolRows } from './ui/progress.ts';
 

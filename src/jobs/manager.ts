@@ -17,27 +17,11 @@ import { compileMonitor, type CompiledMonitor } from './monitors/compile.ts';
 import { JobMonitor, type MonitorEvent } from './monitors/runtime.ts';
 import { compileHandsFree, HandsFreeSupervisor, type HandsFreeUpdate } from './monitors/hands-free.ts';
 import { outputPreview } from './output.ts';
+import type { Owned } from './manager-record.ts';
 import { errnoCode, isWorkflowGate, LIMITS, type InputRecord, type JobSummary, type StartRequest, type StopReason, type StopResult, type Stream, type Workspace } from './types.ts';
 
 const JOB_ID = /^job_[a-f0-9]{8}$/;
 let ptyBackend: Promise<typeof import('./backends/pty-job.ts')> | undefined;
-type Owned = {
-  job: JobSummary; run?: Tracked; launched: boolean; ready: PromiseWithResolvers<void>;
-  settlement?: Promise<void>;
-  stopPromise?: Promise<StopResult>; stopDone?: boolean; cleanupSettled?: boolean;
-  stopDeadline?: number; stopController?: AbortController; stopTimer?: NodeJS.Timeout;
-  timeoutTimer?: NodeJS.Timeout;
-  saveQueue: Promise<void>; dirty?: boolean; saveAttempts?: number; retryAt?: number; persistenceError?: string;
-  deleting?: boolean;
-  inputQueue: Promise<void>;
-  /** Set while the user types in the terminal view; model input is refused until control returns. */
-  userControl?: boolean;
-  watcher?: JobMonitor;
-  supervisor?: HandsFreeSupervisor;
-  pendingUpdate?: HandsFreeUpdate;
-  /** Monitor events not yet delivered to the model, newest last, capped for the notice digest. */
-  pendingEvents: MonitorEvent[];
-};
 /** Events kept for one notice; the count still covers every undelivered event. */
 const NOTICE_EVENTS = 10;
 const abortError = () => new DOMException('Operation aborted', 'AbortError');
@@ -372,6 +356,11 @@ export class JobManager {
   isLive(id: string): boolean { return this.jobs.has(id); }
   /** Current view of a job this process controls; throws for unknown or history-only IDs. */
   peek(id: string): JobSummary { return this.view(this.owned(id)); }
+  /** Renderers may only inspect jobs already known to this process. */
+  find(id: string): JobSummary | undefined {
+    const item = this.jobs.get(id);
+    return item && this.view(item);
+  }
   /** Await actual process exit, persistence and any requested cleanup using the owner's lifecycle. */
   async wait(id: string): Promise<JobSummary> {
     const item = this.owned(id);

@@ -1,5 +1,6 @@
 import { Text, truncateToWidth } from '@earendil-works/pi-tui';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { displayNameOf } from '../runtime/display-name.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import { GOAL_RESUME, type ResumeDetails } from './presentation.ts';
 import { toolRenderers } from '../ui/tool-render.ts';
@@ -19,12 +20,12 @@ export const waitRenderers = toolRenderers<unknown, { reason: string; waiting: b
   call: () => ({ icon: '⟳', tone: 'accent', title: 'Goal wait' }),
   collapsed: data => ({ icon: data.waiting ? '⧗' : '✔', tone: data.waiting ? 'dim' : 'success',
     title: data.waiting ? 'Goal waiting' : 'Goal not waiting', summary: data.waiting ? truncateToWidth(data.reason, 60) : 'all settled' }),
-  expanded: data => [{ label: 'reason', value: data.reason }, ...data.waitFor ? [{ label: 'waitFor', value: data.waitFor.join(', ') }] : [],
+  expanded: data => [{ label: 'reason', value: data.reason }, ...data.waitFor ? [{ label: 'waitFor', value: data.waitFor.map(id => displayNameOf(id)).join(', ') }] : [],
     ...data.resumeAfterMs ? [{ label: 'resumeAfterMs', value: String(data.resumeAfterMs) }] : [],
-    ...data.settled.length ? [{ label: 'settled', value: data.settled.join(', '), tone: 'dim' as const }] : []],
+    ...data.settled.length ? [{ label: 'settled', value: data.settled.map(id => displayNameOf(id)).join(', '), tone: 'dim' as const }] : []],
 });
 
-/** Factory-safe definitions: no owner, model request, UI reader or resource loader imports. */
+/** Factory-safe definitions: name lookups read registry slots without importing execution managers. */
 export function registerGoalMessageRenderers(pi: ExtensionAPI): void {
   const receipt = (summary: string, details: ResumeDetails | undefined, expanded: boolean, pad: number) =>
     new Text(sanitizeText(expanded && details?.resumeVersion === 1 ? `${summary}\n\n${details.text}` : summary), pad, 0);

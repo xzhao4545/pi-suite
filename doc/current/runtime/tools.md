@@ -36,15 +36,17 @@ ToolLine 清理字面字段并压平换行，折叠行按可见宽度截断；�
 
 ToolView.expanded 可返回结构化 ToolLine、ToolField、ToolCode、ToolCommand、字面字符串数组，或原生 Component。ToolField 标签为 muted，值保留多行并按正文/错误/警告角色着色；ToolCode 只接受明确 language 或真实 path，ToolCommand 明确声明 bash/powershell。普通代码与 JSON 使用 Pi highlightCode，显式命令使用共享 Shell 词法区间与活动主题角色；普通日志和任意正文保持字面量，不进行 Markdown 或语言猜测。所有不可信字面内容先 sanitize 再生成可信 ANSI，原生 Component 的生产者负责同一边界。公共组件保留源码区间、布局和高亮缓存，内容、宽度、语言、用途模式与主题变化时更新或 invalidate，ANSI 不写入业务状态。未提供 expanded 时显示模型正文全文；敏感 job_write 输入在展开中保持隐藏，可能回显输入的错误诊断在着色前脱敏，模型 content/details 保持原样。
 
-普通 subagent 的 agent_start/list/get/read/send/stop 以 AgentRecord.name 为主标识，ID 仅在展开正文或 dim 元信息中出现；集合折叠行保留数量/范围。启动调用以 name 或类型名显示；只有 ID 的调用通过 agents/runtime.ts 的 agentDisplayName 查询已有进程级 Manager 内存记录，可带 runId 选择执行，找不到时显示 ID，不创建运行时、不发现或读取磁盘历史。stop 的 details 保存名称，历史结果可直接显示。
+Job、普通 subagent 和 workflow 的工具行优先以名称标识对象，ID 可作为 dim 元信息或出现在展开正文中；集合折叠行保留数量和范围。启动调用显示传入的名称，或使用该工具的默认标识。结构化结果直接使用记录中的名称，例如 agent_stop 的名称、job_read 和 Job screen 的显示名、workflow 的进度快照。
+
+只有 ID 时，`runtime/display-name.ts` 的 `displayNameOf` 按前缀分派：`agents/registry.ts` 查询 AgentRecord.name（可用 runId 选择执行）或 workflowName；`jobs/registry.ts` 查询兼容且未关闭的进程级 JobManager，复用 `jobs/launch/name.ts` 的命名规则。没有可用名称时显示原 ID；查询不创建或替换运行时，也不读取磁盘历史。
 
 状态图标为 ⟳ 进行中、⧗ 排队、? 等待、✔ 完成、✘ 失败、⊘ 停止/跳过/取消、⏱ 超时/受限；tasks 使用自己的 ☐/⟳/⚠/☑ 语义。主会话中的单项鼠标展开与 app.tools.expand（默认 Ctrl+O）由 Pi 宿主管理，折叠行不追加操作提示。复杂阅读 overlay 的鼠标能力另见 [终端交互边界](../ui/terminal.md#原生阅读与鼠标)，不根据 renderer 或原生工具实例的存在推定事件能够命中。
 
-展示定义的注册时机见 [renderer 提前注册](index.md#renderer-提前注册)。模块关闭或工具未激活时，历史仍可阅读：渲染只读持久化的 `content` 和 `details`，不修改记录、不执行工具、不请求模型。
+展示定义的注册时机见 [renderer 提前注册](index.md#renderer-提前注册)。模块关闭或工具未激活时，历史仍可阅读：渲染使用已保存的 `content` 和 `details` 以及可用的进程内记录，不修改记录、不执行工具、不请求模型。
 
 `registerToolRenderers` 按工具名组合 renderer。Pi 已注册的 renderer 优先于历史默认值；实时显示通过 `next()` 取得后续扩展或原生定义，只读查询使用同样的组合。内置命令调用的选项、保留的原生行为以及 Jobs 和 Suite 的命令高亮见 [命令结构高亮](../ui/command-highlighting.md)。
 
-Ask Transcript 使用共享 renderer 查询，child 查看器使用该次执行的 `run.renderers`。wait 折叠显示结算比例、失败数、提前返回原因和已等待时长，展开显示逐项摘要、`others` 和 `pending`。
+Ask Transcript 使用共享 renderer 查询，child 查看器使用该次执行的 `run.renderers`。wait 折叠显示结算比例、失败数、提前返回原因和已等待时长，展开以名称显示逐项标题、摘要中的对象标识、`others` 和 `pending`；goal_wait 展开的 `waitFor` 和 `settled` 也优先显示名称。模型 `content` 和展开正文中的续读调用仍使用原 ID。
 
 其余工具的展开内容来自 details 字段，不附模型回执文本（job_start 附上全文、wait 除外）：
 
@@ -52,9 +54,9 @@ Ask Transcript 使用共享 renderer 查询，child 查看器使用该次执行�
 - job_get 展开为 command、cwd、timeout、任务关联、state、cleanup、error、live 和完整 details JSON。
 - agent_read 与 job_read 折叠为 `<stream> <offset>–<nextOffset> / <totalBytes> B`（带 `line` 时附 `lines a-b of N`，截断的默认视图附 `middle omitted`，job_read 有搜索时附匹配数，匹配未读完时为 `N+`），展开为分页字段加字面输出，不按 Markdown 或代码解析；job_read 的 stderr 字节数单独列为 stderrBytes。
 - job_write 折叠为 `sent N B`，关闭输入时附 `stdin closed`；展开为输入（敏感时为 `[sensitive]`）、bytesSent 与 stdinClosed。
-- goal_complete 展开为完成摘要；StructuredOutput 折叠为 `accepted`，展开为提交的 JSON。agent 摘要和 `pending` 里的 ID 可在显示时替换成内存记录中的名称，找不到则显示 ID；job、workflow、模型正文、通知和展开的 read/send 参数保持原 ID。
+- goal_complete 展开为完成摘要；StructuredOutput 折叠为 `accepted`，展开为提交的 JSON。
 
-`pi-suite:notification` 有专用 renderer。它按 `details.segments` 隐藏 Goal 自动续跑片段，带显示视图的事件折叠时各占一行、展开后显示正文。缺少匹配的元数据或真实事件含非文本内容时，交给 Pi 原生显示。格式见[通知消息格式](index.md#通知消息格式)。
+`pi-suite:notification` 有专用 renderer。它按 `details.segments` 隐藏 Goal 自动续跑片段，带显示视图的事件折叠时各占一行、展开后显示正文。Job 结果、更新、监控事件，以及 agent 和 workflow 结果的卡片元信息先列名称，后列暗色 ID；通知正文与模型 payload 不受影响。缺少匹配的元数据或真实事件含非文本内容时，交给 Pi 原生显示。格式见[通知消息格式](index.md#通知消息格式)。
 
 ## 错误边界
 

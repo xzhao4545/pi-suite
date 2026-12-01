@@ -1,5 +1,7 @@
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { AgentManager } from './manager.ts';
+import type { OwnedWorkflowTask } from './workflow/entry.ts';
+import type { WorkflowManager } from './workflow/manager.ts';
 import { existingOwner } from '../runtime/owner.ts';
 
 // Reloaded factories and display-only imports share the execution owners, not a
@@ -17,4 +19,10 @@ export function agentDisplayName(id: string, runId?: string): string {
   if (!id?.startsWith('agent_')) return id;
   return existingAgentRuntime(getAgentDir())?.records()
     .find(record => record.id === id && (!runId || record.runId === runId) && !record.workflowId)?.name ?? id;
+}
+
+/** History can observe an existing owner without admitting the workflows module. */
+export function findWorkflowTask(id: string): OwnedWorkflowTask | undefined {
+  const owner = existingOwner(WORKFLOW_OWNER, getAgentDir()) as WorkflowManager | undefined;
+  return owner?.tasks.get(id);
 }

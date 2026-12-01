@@ -19,8 +19,8 @@ function resultBody(task: OwnedWorkflowTask): string {
   return `${workflowResultText(task).slice(0, 1000)}\nread: read({"path":${JSON.stringify(task.resultPath)}})`;
 }
 function resultView(task: OwnedWorkflowTask): NotificationView {
-  return { title: 'Workflow result', state: task.status, meta: [task.id, task.workflowName ?? task.id,
-    `${task.doneCount}/${task.agentCount} agents`, formatDuration(elapsedMs(task, Date.now()))], body: resultBody(task) };
+  return { title: 'Workflow result', state: task.status, meta: [task.workflowName ?? '',
+    `${task.doneCount}/${task.agentCount} agents`, formatDuration(elapsedMs(task, Date.now())), task.id], body: resultBody(task) };
 }
 /** Per-binding workflow view; the process-wide owner survives reload and session switches. */
 export class WorkflowsModule implements Waitable {

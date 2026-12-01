@@ -143,7 +143,7 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
         stderrNote, page.text,
         page.truncated ? `full: job_read(${JSON.stringify({ id: job.id, stream, ...readContinuation(params, 0) })})` : undefined,
         page.endOfStream ? undefined : `more: job_read(${JSON.stringify({ id: job.id, stream, ...readContinuation(params, page.nextOffset) })})`,
-      ], { ...page, id: job.id, state: job.state, exitCode: job.exitCode, signal: job.signal, stderrBytes });
+      ], { ...page, id: job.id, name: displayName(job), state: job.state, exitCode: job.exitCode, signal: job.signal, stderrBytes });
     },
   }, 'initial');
 

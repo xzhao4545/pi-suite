@@ -3,32 +3,18 @@
 // retains the owner's public control operations across execution protocol upgrades.
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { JobManager } from './manager.ts';
 import { LIMITS } from './types.ts';
 import type { ControlBridge } from './control.ts';
+import { compatible, globals, key, PROTOCOL_VERSION, type Registration } from './registry.ts';
 
-/**
- * The manager lives in a process-global slot so reload re-imports this module without losing
- * running jobs. New code cannot drive the internals of a manager built for another protocol, so
- * an occupied incompatible manager keeps running and is reached only through its control bridge.
- */
-export const PROTOCOL_VERSION = 11;
+export { existingRuntime, PROTOCOL_VERSION } from './registry.ts';
 export type RuntimeHandle =
   | { mode: 'active'; manager: JobManager }
   | { mode: 'restricted'; reason: string; control: ControlBridge }
   | { mode: 'unavailable'; reason: string };
-type Registration = {
-  protocolVersion: number; agentDir: string; manager: JobManager; control: ControlBridge; exitListener: () => void;
-};
-const key = Symbol.for('pi-suite.jobs.runtime');
-const globals = globalThis as typeof globalThis & { [key]?: Registration };
 
-function compatible(value: unknown, agentDir: string): value is Registration {
-  if (!value || typeof value !== 'object' || !('protocolVersion' in value) || !('agentDir' in value) || !('manager' in value)) return false;
-  const manager: unknown = value.manager;
-  return value.protocolVersion === PROTOCOL_VERSION && value.agentDir === agentDir &&
-    !!manager && typeof manager === 'object' && 'subscribe' in manager && typeof manager.subscribe === 'function';
-}
 /** An old registration of unknown shape counts as occupied unless it proves otherwise. */
 function occupied(value: unknown): boolean {
   if (!value || typeof value !== 'object' || !('manager' in value)) return true;
@@ -42,7 +28,7 @@ export function acquireRuntime(agentDir: string): RuntimeHandle {
   const root = realpathSync(agentDir);
   const existing = globals[key];
   if (existing !== undefined) {
-    if (compatible(existing, root) && !existing.manager.closed) return { mode: 'active', manager: existing.manager };
+    if (compatible(existing) && existing.agentDir === root && !existing.manager.closed) return { mode: 'active', manager: existing.manager };
     if (occupied(existing)) {
       const reason = 'An older pi-suite jobs runtime still has running or unsaved jobs; starting jobs, input and attach are disabled. Stop or wait for those jobs, then /reload';
       if (existing.agentDir === root && (existing.control?.version === 1 || existing.control?.version === 2 || existing.control?.version === 3 || existing.control?.version === 4)) return { mode: 'restricted', reason, control: existing.control };
@@ -68,7 +54,8 @@ export function acquireRuntime(agentDir: string): RuntimeHandle {
     readTerminalSnapshot: job => manager.readTerminalSnapshot(job),
     clear: (id, workspace) => manager.clear(id, workspace),
   }, quit: () => quitRuntime(manager) };
-  const registration: Registration = { protocolVersion: PROTOCOL_VERSION, agentDir: root, manager, control, exitListener: () => manager.exitSync(Date.now() + LIMITS.exitFallbackMs) };
+  const registration: Registration = { protocolVersion: PROTOCOL_VERSION, agentDir: root, requestedAgentDir: resolve(agentDir),
+    manager, control, exitListener: () => manager.exitSync(Date.now() + LIMITS.exitFallbackMs) };
   process.on('exit', registration.exitListener);
   globals[key] = registration;
   return { mode: 'active', manager };

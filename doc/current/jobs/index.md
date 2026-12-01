@@ -199,17 +199,17 @@ taskId 使用 `1.2` 形式，必须同时传 task_list 返回的 taskGeneration�
 
 attach 用于用户必须直接操作程序的 PTY job（登录、交互提示）：打开终端视图并直接进入用户输入，用户离开视图后工具返回，job 继续运行。mode 不是 pty 或当前不是 TUI 时，启动前返回 INVALID_ARGS。
 
-结果首行格式为 `job_3fa1c2d0 completed · exit 0 · 12.4s · pipe`，秒数保留一位小数，按需追加 `stop <reason>`、`cleanup pending|unconfirmed`、`events N`、`completionReason <reason>`。job_write 只报告 `sent N bytes` 和 `stdin closed`，不回显正文。固定的操作说明写在工具描述里；失败、截断和交接的结果给出具体的后续调用。
+模型结果首行格式为 `job_3fa1c2d0 completed · exit 0 · 12.4s · pipe`，秒数保留一位小数，按需追加 `stop <reason>`、`cleanup pending|unconfirmed`、`events N`、`completionReason <reason>`。job_write 只报告 `sent N bytes` 和 `stdin closed`，不回显正文。固定的操作说明写在工具描述里；失败、截断和交接的结果给出具体的后续调用。
 
-工具显示使用公共 renderer：
+工具显示使用[公共 renderer](../runtime/tools.md#公共工具显示)，优先显示名称，ID 作为暗色元信息：
 
 | 工具 | 折叠行 | 展开内容 |
 | --- | --- | --- |
-| job_start、job_get | ID、名称、状态 | 完整命令、cwd、timeout、任务引用、状态、cleanup、error、正文；job_get 另附全部字段 |
-| job_list | 数量与范围 | 每条 job 的状态、时长与 cleanup |
-| job_read | 流与字节区间 | 正文 |
-| job_write | 已发送字节与 stdin 关闭状态 | 输入内容，sensitive:true 时显示 `[sensitive]` |
-| job_stop | 真实状态与 cleanup 结论 | job 字段与 affected |
+| job_start、job_get | 名称、状态 | 完整命令、cwd、timeout、任务引用、状态、cleanup、error、正文；job_get 另附全部字段 |
+| job_list | 数量与范围 | 每条 job 的名称、状态、时长与 cleanup |
+| job_read | 名称、流与字节区间 | 分页字段和正文 |
+| job_write | 名称、已发送字节与 stdin 关闭状态 | 输入内容，sensitive:true 时显示 `[sensitive]` |
+| job_stop | 名称、真实状态与 cleanup 结论 | job 字段与 affected |
 
 job_write 的调用行不显示输入；sensitive:true 的错误正文中输入值替换为 `[sensitive]`。主会话工具结果的单项鼠标展开和默认 Ctrl+O 全部展开由 Pi 管理，错误全文始终可见。
 
@@ -388,7 +388,7 @@ Delete 的条件：控制桥提供 clear，job 已结算且 cleanup 不是 pendi
 | Esc（浏览态） | 返回来源；attach 打开时离开视图 |
 | ←←（查看器内，浏览态，300 ms 内） | 关闭整个 Jobs/Subagents 浏览链 |
 
-发送的屏幕在查看器中是 `pi-suite:job-screen` 消息，在 job_start attach 中是带 `screenLines` 的工具结果，两者共用同一屏幕渲染：折叠为 `Job screen <id> <状态>` 一行，展开后逐行显示屏幕文字，保留缩进和空行，不按 Markdown 重排。没有 screenLines 的历史消息交给 Pi 默认显示。
+发送的屏幕在查看器中是 `pi-suite:job-screen` 消息，在 job_start attach 中是带 `screenLines` 的工具结果，两者共用同一屏幕渲染：折叠为 `Job screen · <名称> · <状态>` 一行，ID 作为暗色元信息；展开后逐行显示屏幕文字，保留缩进和空行，不按 Markdown 重排。没有 screenLines 的历史消息交给 Pi 默认显示。
 
 离开、交还和发送键在 `jobs.detachKey`、`jobs.returnKey`、`jobs.transferKey` 中配置，见 [公共运行时](../runtime/index.md#配置)。搜索、过滤和编辑器中的左右键只移动光标。
 

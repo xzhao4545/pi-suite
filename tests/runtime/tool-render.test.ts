@@ -235,7 +235,8 @@ test('named agent tools and wait render names without changing model IDs or init
       const expanded = renderer.renderResult!(result, { expanded: true, isPartial: false }, theme, ctx).render(120).join('\n');
       if (renderer !== agents.listRenderers) assert.match(expanded.split('\n')[0], /Review/);
       assert.match(expanded, /Review/);
-      assert.match(expanded, renderer === agents.readRenderers ? /literal agent output/ : /agent_00000001/);
+      if (renderer === agents.readRenderers) assert.match(expanded, /literal agent output/);
+      else if (renderer !== agents.stopRenderers) assert.match(expanded, /agent_00000001/);
       assert.equal(JSON.stringify(result), before); assert.ok(result.content[0].text.startsWith(id));
     }
     const args = { ids: [id] }, summary = `${id} running · Review · ${record.runId}\nread: agent_read({"id":"${id}"})`;

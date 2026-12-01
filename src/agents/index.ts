@@ -53,7 +53,7 @@ function providerErrorMessage(error: string): string {
 }
 function resultView(record: AgentRecord): NotificationView {
   const { id, state, name, runId, elapsedMs, error } = record;
-  return { title: 'Agent result', state, meta: [id, runId, ...elapsedMs === undefined ? [] : [`${(elapsedMs / 1000).toFixed(1)}s`], boundedText(name, 200)],
+  return { title: 'Agent result', state, meta: [boundedText(name, 200), ...elapsedMs === undefined ? [] : [`${(elapsedMs / 1000).toFixed(1)}s`], id, runId],
     body: resultLines(record, error && providerErrorMessage(error)).join('\n') };
 }
 export class AgentsModule implements Waitable {

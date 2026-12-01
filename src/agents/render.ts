@@ -2,6 +2,8 @@ import { truncateToWidth } from '@earendil-works/pi-tui';
 import { toolRenderers, stateLine, type ToolExpandedRow } from '../ui/tool-render.ts';
 import { readPageFields } from '../ui/rendering/read-page.ts';
 import { agentDisplayName } from './registry.ts';
+import { displayNameOf } from '../runtime/display-name.ts';
+import { displayName } from '../jobs/launch/name.ts';
 import type { ReadPage } from '../runtime/read.ts';
 import type { StopOutcome } from '../runtime/tools.ts';
 import type { JobSummary } from '../jobs/types.ts';
@@ -70,7 +72,7 @@ export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details &
       ...agent.lastUpdateAt ? [{ label: 'lastUpdateAt', value: agent.lastUpdateAt }] : [],
     ] : [],
     ...jobsUnavailable ? [{ label: 'jobsUnavailable', value: jobsUnavailable, tone: 'warning' as const }] : [],
-    ...jobs?.length ? [{ label: 'jobs', value: jobs.map(job => [job.id, job.state, job.cleanup.state, job.cleanup.error].filter(Boolean).join(' · ')).join('\n') }] : []],
+    ...jobs?.length ? [{ label: 'jobs', value: jobs.map(job => [displayName(job), job.id, job.state, job.cleanup.state, job.cleanup.error].filter(Boolean).join(' · ')).join('\n') }] : []],
 });
 export const readRenderers = toolRenderers<Args & { stream?: string }, Details & ReadPage & { stream: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent read', summary: agentDisplayName(args.id, args.runId), meta: args.stream ? [args.stream] : [] }),
@@ -89,7 +91,10 @@ export const stopRenderers = toolRenderers<Args, StopOutcome & { runId: string; 
     meta: [{ text: data.state, tone: stateLine(data.state).tone! }, { text: `cleanup ${data.cleanup}`,
       tone: ['pending', 'unconfirmed'].includes(data.cleanup) ? 'warning' : 'dim' },
       ...data.affected.length > 1 ? [`+${data.affected.length - 1} affected`] : []] }),
-  expanded: data => [{ label: 'runId', value: data.runId }, { label: 'requested', value: String(data.requested) },
+  expanded: (data, args) => [{ label: 'runId', value: data.runId }, { label: 'requested', value: String(data.requested) },
     { label: 'cleanup', value: data.cleanup, tone: ['pending', 'unconfirmed'].includes(data.cleanup) ? 'warning' : 'dim' },
-    { label: 'affected', value: data.affected.map(item => `${item.id}: ${item.state}${item.cleanup ? ` (cleanup ${item.cleanup})` : ''}`).join('\n') }],
+    { label: 'affected', value: data.affected.map(item => {
+      const name = item.id === args.id ? data.name ?? displayNameOf(item.id, data.runId) : displayNameOf(item.id);
+      return `${name}: ${item.state}${item.cleanup ? ` (cleanup ${item.cleanup})` : ''}`;
+    }).join('\n') }],
 });

@@ -130,7 +130,7 @@ export async function jobActions(pi: ExtensionAPI, ctx: ExtensionContext, deps: 
     if (exit?.action === 'transfer') {
       const current = control.peek(id);
       pi.sendMessage<JobScreenDetails>({customType: JOB_SCREEN, content: screenMessage(current, exit.screen), display: true,
-        details: {id, state: current.state, screenLines: exit.screen}}, {triggerTurn: true, deliverAs: 'followUp'});
+        details: {id, name: displayName(current), state: current.state, screenLines: exit.screen}}, {triggerTurn: true, deliverAs: 'followUp'});
     }
   } finally { view?.dispose(); restored?.dispose(); deps.dock.setDetail(false); release(); }
 }
