@@ -25,7 +25,7 @@ workspace 范围的查询会从 Pi 会话文件中找出当前配置工作区（
 | `pi-suite:workflow-record` 的 children | 父级记录中保存的 child 及其会话文件 |
 | 会话 header 的 parentSession | fork 来源的会话文件及其中的引用 |
 
-默认扫描不会深入 `subagents/`。其中的 child、嵌套 child 和 workflow child 会话通过父级记录里的绝对 sessionFile 或 workflow 快照找到，所以不要求与主会话在同一目录。带工作区目录的引用仅在该目录等于当前工作区时跟随。
+默认扫描不会深入 `subagents/`。其中的 child、嵌套 child 和 workflow child 会话通过父级记录里的绝对 sessionFile 或 workflow 快照找到，所以不要求与主会话在同一目录。带工作区目录的引用仅在该目录等于当前工作区时跟随。孤儿数据的维护扫描独立进行，见[孤儿会话数据维护](../runtime/session-cleanup.md)。
 
 只保留 `configCwd ?? cwd` 等于当前工作区的记录。child 的工具 cwd 可以是其他目录，归属仍按 configCwd。既没有配置、也没有持久引用指向的目录不会被发现。
 

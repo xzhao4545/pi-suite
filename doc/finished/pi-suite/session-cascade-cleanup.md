@@ -35,11 +35,15 @@ Pi 1.7.0 的 `/resume` 只移除选中的 `.jsonl`，不提供会话删除事件
 - 正常路径：主会话已通过 `/resume` 移除，且其嵌套子会话、私有 Tasks、跨工作区 Jobs 与 Workflow 均已确认是孤儿；一次命令直接隔离关联数据，不出现选择或确认界面，恢复后原路径上的数据可重新读取。
 - 拦截路径：主会话仍在或已换位置、存储不可达、活动执行、未确认的 Job、fork 或共享 transcript、越界或不可验证的对象，均不移动并报告原因。扫描后主会话恢复或数据身份改变，开始移动前须跳过所属组。
 - 恢复路径：注入移动失败或进程中断后，清单能区分已移动与未移动项；重试不会重复移动，恢复不会覆盖冲突；验证受支持平台上的路径和同盘移动行为。
-- 文档实施后同步 [运行时](../current/runtime/index.md)、[Agent 历史](../current/agents/history.md)、[Jobs](../current/jobs/index.md)、[Tasks 存储](../current/tasks/storage.md) 的对应说明，以及 `docs/en`、`docs/zh` 的用户入口与恢复操作。
+- 文档实施后同步 [运行时](../../current/runtime/session-cleanup.md)、[Agent 历史](../../current/agents/history.md)、[Jobs](../../current/jobs/index.md)、[Tasks 存储](../../current/tasks/storage.md) 的对应说明，以及 `docs/en`、`docs/zh` 的用户入口与恢复操作。
+
+## 验收范围
+
+Linux 临时存储中验证了主会话移到已知目录仍受保护、fork 阻止移动、Job 清理未确认和目录离线时不移动，以及默认与自定义子会话、私有 Tasks、跨工作区 Jobs、Workflow、Goal 和计划任务的自动隔离。模拟部分隔离后，复核并重试剩余项沿用原批次；恢复遇冲突保留原位置，冲突移除后可继续。官方 Pi 1.7.0 的 Linux PTY 通过无持久化维护入口验证。未操作用户真实历史；未实测 Windows、跨盘或系统断电。
 
 ## 任务清单
 
-- [ ] 实现会话存续索引、归属与外部引用检查
-- [ ] 接入 `/suite cleanup`，实现维护条件校验、自动清理和结果报告
-- [ ] 实现隔离清单、移动、恢复和失败后的重试
-- [ ] 验收关键路径并同步用户文档
+- [x] 实现会话存续索引、归属与外部引用检查
+- [x] 接入 `/suite cleanup`，实现维护条件校验、自动清理和结果报告
+- [x] 实现隔离清单、移动、恢复和失败后的重试
+- [x] 验收 Linux 关键路径并同步用户文档（平台范围见上文）

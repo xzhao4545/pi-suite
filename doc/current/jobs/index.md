@@ -47,6 +47,8 @@ JobManager 注册在进程全局槽位 `Symbol.for('pi-suite.jobs.runtime')`，�
 
 ## 记录与日志
 
+删除主会话不会删除独立的 Job 目录；可用[孤儿会话数据维护](../runtime/session-cleanup.md)隔离归属明确的终态 Job。
+
 workspace 是 cwd 所在 git 仓库的顶层目录（`git rev-parse --show-toplevel`，3 秒超时）。cwd 不在仓库内，或系统没有安装 git 时，workspace 就是 cwd。路径先经过 realpath；cwd 不存在或不是目录返回 INVALID_CWD，其他 git 失败返回 WORKSPACE_QUERY_FAILED。Windows 上 workspace 键转为小写并统一使用 `/`；workspaceHash 是该键的 SHA-256。
 
 记录保存在 `<agentDir>/pi-suite/jobs/<workspaceHash>/<jobId>/`：
@@ -268,7 +270,7 @@ outputPreview 在终态发布前生成，最多 2 KiB：pipe 成功时以 stdout
 
 ## monitor
 
-job_start 的 monitor 在输出匹配触发条件时唤醒模型，pipe 与 PTY 都可用。monitor 每 250 ms 追读 job 自己的日志文件，日志仍是输出的唯一来源。
+job_start 的 monitor 在输出匹配触发条件时唤醒模型，pipe 与 PTY 都可用。monitor 每 250 ms 追读 job 自己的日志文件，日志仍是输出的唯一来源。每次追读以开始时观察到的大小为上限，用 128 KiB 读块并在块间让出事件循环；UTF-8 字符、完整行和 poll 轮次可以跨块。单行或单轮的完整匹配不截断。
 
 | 字段 | 规则 |
 | --- | --- |

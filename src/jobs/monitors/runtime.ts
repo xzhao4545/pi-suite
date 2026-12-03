@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { normalizeVisibleText } from '../terminal/visible-text.ts';
 import { sanitizeText } from '../../runtime/text.ts';
 import type { ResolvedShellConfig } from '../terminal/shell.ts';
@@ -17,8 +18,9 @@ export type MonitorEvent = {
   detectorError?: string;
 };
 type Candidate = Omit<MonitorEvent, 'eventId' | 'at'>;
-type Source = { path: string; stream: MonitorEvent['stream']; pty: boolean; offset: number; decoder: StringDecoder; partial: string };
+type Source = { path: string; stream: MonitorEvent['stream']; pty: boolean; offset: number; decoder: StringDecoder; partial: string[]; tail: string };
 const TAIL_MS = 250;
+const READ_BYTES = 128 * 1024;
 
 function summarizeDiff(previous: string, current: string): string {
   if (!previous) return `Output changed: now has content (${current.length} chars)`;
@@ -79,7 +81,7 @@ export class JobMonitor {
     this.timer.unref();
   }
   static sources(entries: { path: string; stream: MonitorEvent['stream'] }[], pty: boolean): Source[] {
-    return entries.map(entry => ({ ...entry, pty, offset: 0, decoder: new StringDecoder('utf8'), partial: '' }));
+    return entries.map(entry => ({ ...entry, pty, offset: 0, decoder: new StringDecoder('utf8'), partial: [], tail: '' }));
   }
 
   private tick(final = false): Promise<void> {
@@ -89,41 +91,53 @@ export class JobMonitor {
   private async readNew(final: boolean): Promise<void> {
     for (const source of this.sources) {
       const file = await open(source.path, 'r');
-      let text = '';
       try {
+        // Drain only the size observed at the start of this tick; a busy writer
+        // cannot monopolize it. Each read bounds the synchronous framing/matching work.
         const { size } = await file.stat();
-        if (size > source.offset) {
-          const buffer = Buffer.alloc(size - source.offset);
-          const { bytesRead } = await file.read(buffer, 0, buffer.length, source.offset);
+        const buffer = Buffer.allocUnsafe(Math.min(READ_BYTES, Math.max(0, size - source.offset)));
+        while (source.offset < size) {
+          const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, size - source.offset), source.offset);
+          if (!bytesRead) break;
           source.offset += bytesRead;
-          text = source.decoder.write(buffer.subarray(0, bytesRead));
+          this.accept(source, source.decoder.write(buffer.subarray(0, bytesRead)), false);
+          if (source.offset < size) await yieldToLoop();
         }
       } finally { await file.close(); }
-      if (final) text += source.decoder.end();
-      this.accept(source, text, final);
+      if (final) this.accept(source, source.decoder.end(), true);
     }
   }
   private accept(source: Source, text: string, final: boolean): void {
-    if (this.config.strategy === 'poll-diff') {
-      // Keep incomplete markers/output across disk reads. A stop in the middle of an iteration
-      // must not turn its partial output into a spurious final change.
-      const samples = (source.partial + text).split(POLL_BOUNDARY);
-      source.partial = final ? '' : samples.pop()!;
-      if (final) samples.pop();
-      for (const raw of samples) {
-        const sample = raw.split(/\r?\n/).map(line =>
-          (source.pty ? normalizeVisibleText(line) : sanitizeText(line)).trimEnd()).filter(Boolean).join('\n');
-        this.pollSample(sample, source.stream);
-      }
+    const polling = this.config.strategy === 'poll-diff';
+    const separator = polling ? POLL_BOUNDARY : '\n';
+    const input = source.tail + text;
+    let start = 0;
+    for (let end = input.indexOf(separator); end >= 0; end = input.indexOf(separator, start)) {
+      if (source.partial.length) source.partial.push(input.slice(start, end));
+      const frame = source.partial.length ? source.partial.join('') : input.slice(start, end);
+      source.partial.length = 0;
+      this.frame(source, !polling && frame.endsWith('\r') ? frame.slice(0, -1) : frame, polling);
+      start = end + separator.length;
+    }
+    const remaining = input.slice(start);
+    if (final) {
+      // A partial poll iteration is not a sample. A non-terminated stream line is.
+      if (!polling) this.frame(source, source.partial.join('') + remaining, false);
+      source.partial.length = 0; source.tail = '';
       return;
     }
-    const lines = (source.partial + text).split(/\r?\n/);
-    source.partial = final ? '' : lines.pop()!;
-    for (const raw of lines) {
-      // PTY lines replay CR overwrites to the final visible text; pipe lines drop control bytes.
-      const line = (source.pty ? normalizeVisibleText(raw) : sanitizeText(raw)).trimEnd();
-      if (!line) continue;
-      this.match(line, line, source.stream);
+    // Only the suffix that could contain half a delimiter is searched again.
+    // Store the remaining fragments rather than repeatedly joining a long line/sample.
+    const tailLength = Math.min(remaining.length, separator.length - 1);
+    if (remaining.length > tailLength) source.partial.push(remaining.slice(0, remaining.length - tailLength));
+    source.tail = tailLength ? remaining.slice(-tailLength) : '';
+  }
+  private frame(source: Source, raw: string, polling: boolean): void {
+    const visible = (line: string) => (source.pty ? normalizeVisibleText(line) : sanitizeText(line)).trimEnd();
+    if (polling) this.pollSample(raw.split(/\r?\n/).map(visible).filter(Boolean).join('\n'), source.stream);
+    else {
+      const line = visible(raw);
+      if (line) this.match(line, line, source.stream);
     }
   }
   private pollSample(sample: string, stream: MonitorEvent['stream']): void {

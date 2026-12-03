@@ -35,6 +35,7 @@ Dock 是本套件唯一的常驻组件，位于编辑器上方，按固定顺序
 | `/jobs [finished\|all] [workspace]` | job 浏览器，见 [Jobs](modules/jobs/index.md#job-浏览器)。 |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | 子代理浏览器，见 [Agents](modules/agents/index.md#子代理浏览器)。 |
 | `/suite` | 设置，见 [配置](configuration.md#用-suite-编辑)。 |
+| `/suite cleanup` | 在[维护模式](configuration.md#清理孤儿会话数据)隔离确认的孤儿会话数据。 |
 | `/exit` | 清理后退出 Pi，见 [配置](configuration.md#用-exit-退出)。 |
 
 ## 浏览器与阅读视图

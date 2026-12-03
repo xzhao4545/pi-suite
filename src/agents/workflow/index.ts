@@ -29,13 +29,14 @@ export class WorkflowsModule implements Waitable {
   readonly stale?: string;
   private warned = false;
   private unsubscribe?: () => void;
+  private activity = new Map<string, OwnedWorkflowTask>();
   private queued = new Set<string>();
   private saved = new Map<string, string>();
   constructor(private pi: ExtensionAPI, private binding: SessionBinding, private notices: Notifications,
     private dock: Dock, private agents: AgentsModule, manager?: WorkflowManager) {
     if (manager) { this.manager = manager; this.stale = agents.stale; }
     else ({ owner: this.manager, stale: this.stale } = workflowRuntime({ owner: agents.manager, stale: agents.stale }));
-    dock.register('workflows', { title: 'Workflows', rows: () => this.list().filter(task => !this.manager.settled(task.id)).map(task => ({
+    dock.register('workflows', { title: 'Workflows', rows: () => [...this.activity.values()].map(task => ({
       id: task.id, text: `${task.id} ${task.workflowName ?? 'workflow'}`, priority: 60,
       suffix: `${task.status} · ${task.doneCount}/${task.agentCount}`,
     })) });
@@ -46,7 +47,9 @@ export class WorkflowsModule implements Waitable {
   }
   list(): OwnedWorkflowTask[] {
     const current = this.binding.current;
-    return current ? [...this.manager.tasks.values()].filter(task => this.manager.visible(task, this.agents.scope(current.ctx))) : [];
+    if (!current) return [];
+    const scope = this.agents.scope(current.ctx);
+    return [...this.manager.tasks.values()].filter(task => this.manager.visible(task, scope));
   }
   bind(): void {
     this.detach();
@@ -57,16 +60,23 @@ export class WorkflowsModule implements Waitable {
     }
     const entries = workflowEntries(current.ctx.sessionManager.getBranch()); this.manager.restore(entries);
     for (const entry of entries) this.saved.set(entry.id, `${entry.status}:${entry.endTime ?? ''}:${entry.notified}:${entry.error ?? ''}`);
-    this.unsubscribe = this.manager.subscribe(() => this.refresh()); this.refresh();
+    this.unsubscribe = this.subscribeDisplay(id => {
+      if (id === undefined) this.refresh();
+      else if (this.activity.has(id)) this.dock.invalidate();
+    });
+    this.refresh();
   }
   detach(): void {
     this.unsubscribe?.(); this.unsubscribe = undefined;
     if (this.binding.current) for (const id of this.queued) this.notices.cancel(this.binding.current.sessionId, `workflow:${id}:result`);
-    this.queued.clear(); this.saved.clear(); this.dock.invalidate();
+    this.queued.clear(); this.saved.clear(); this.activity.clear(); this.dock.invalidate();
   }
   private refresh(): void {
     const current = this.binding.current; if (!current) return;
-    for (const task of this.list()) {
+    const tasks = this.list();
+    // Dock painting and progress use only the active snapshot; rebind refreshes branch membership.
+    this.activity = new Map(tasks.filter(task => !this.manager.settled(task.id)).map(task => [task.id, task]));
+    for (const task of tasks) {
       // A status may change while result files are still being flushed. Parent history
       // must announce completion only after the execution owner has settled it.
       if (!workflowActive(task) && !this.manager.settled(task.id)) continue;
@@ -75,8 +85,8 @@ export class WorkflowsModule implements Waitable {
         this.saved.set(task.id, revision); this.pi.appendEntry(WORKFLOW_ENTRY_TYPE, this.manager.snapshot(task));
       }
     }
-    for (const item of this.unread()) {
-      if (this.queued.has(item.id)) continue;
+    for (const item of this.unreadTasks(tasks)) {
+      if (this.queued.has(item.id) || this.manager.get(item.id).notified) continue;
       this.queued.add(item.id);
       this.notices.enqueue(current.sessionId, `workflow:${item.id}:result`, item.summary, () => this.consume(item),
         'event', resultView(this.manager.get(item.id)));
@@ -86,10 +96,23 @@ export class WorkflowsModule implements Waitable {
   settlement(id: string): Settlement {
     const task = this.manager.get(id), current = this.binding.current;
     if (!current || !this.manager.visible(task, this.agents.scope(current.ctx))) throw new Error(`Workflow ${id} is not visible on this branch. Wait from the session branch that started it.`);
-    return {id, state: task.status, settled: this.manager.settled(id), summary: `${workflowSummary(task, true)}\n${resultBody(task)}`};
+    return this.describe(task);
   }
-  unread(): Settlement[] { return this.list().filter(task => this.manager.settled(task.id) && !task.notified).map(task => this.settlement(task.id)); }
+  private describe(task: OwnedWorkflowTask): Settlement {
+    return {id: task.id, state: task.status, settled: this.manager.settled(task.id), summary: `${workflowSummary(task, true)}\n${resultBody(task)}`};
+  }
+  private unreadTasks(tasks: OwnedWorkflowTask[]): Settlement[] {
+    return tasks.filter(task => this.manager.settled(task.id) && !task.notified).map(task => this.describe(task));
+  }
+  unread(): Settlement[] { return this.unreadTasks(this.list()); }
   subscribe(listener: () => void): () => void { return this.manager.subscribe(listener); }
+  subscribeDisplay(listener: (id?: string) => void): () => void {
+    const lifecycle = this.subscribe(() => listener());
+    // An occupied pre-upgrade owner sends both kinds of update on its original channel.
+    const progress = this.manager.subscribeProgress?.(listener);
+    return () => { lifecycle(); progress?.(); };
+  }
+  hasActive(): boolean { return this.activity.size > 0; }
   consume(item: Settlement): void {
     if (!item.settled) return;
     const task = this.manager.get(item.id); task.notified = true;

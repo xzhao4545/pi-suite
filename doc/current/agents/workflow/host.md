@@ -6,6 +6,8 @@
 
 workflow 从写入初始快照到完成最终结算都占用 workflow 与 agents 两个运行时 owner，暂停期间也占用。`/reload` 的处理见 [reload 与执行 owner](../../runtime/index.md#reload-与执行-owner)。任一 owner 来自先前加载且仍需保留时，新启动与 journal 重放返回 `RUNTIME_UNAVAILABLE`；暂停、继续、停止和读取不受影响。
 
+Dock 只绘制当前分支的活动运行快照；启动、暂停、恢复、结算及绑定位移刷新快照，分支可见性共用会话成员索引。普通进度通过按运行 ID 的显示订阅更新 Dock 与阅读器，不追加父条目，不触发 `wait`、Goal 或结果通知。生命周期通知仍在结果写入与执行清理完成后发出。
+
 ## Child 与 gate
 
 ### Child

@@ -18,6 +18,8 @@ TUI 使用 Pi 原生 `SettingsList`。输入文字搜索，用方向键选择，
 
 `ui.highlightBuiltinCommands` 的范围见[命令结构高亮](../ui/command-highlighting.md)。主会话按配置目录保存显示选项的快照，`/reload` 重新读取。child 从 `run.config`（启动时的配置快照）取得此值，不按 child 执行目录重读。历史与 child 使用同一 renderer 登记和查询入口。
 
+`/suite cleanup` 自动隔离确认的孤儿会话数据；清理、批次查询和恢复的维护条件见[孤儿会话数据维护](session-cleanup.md)。
+
 ## `/exit`
 
 `commands.exit` 控制是否注册 `/exit`，与业务模块开关独立。忙碌时，命令调用 Pi 的 `abort()` 取消操作，等 `waitForIdle()` 返回后再调用 `shutdown()`；空闲时直接请求关闭。Pi 原生退出流程恢复终端并触发 [`session_shutdown`](index.md#会话绑定)，等待后台执行清理。原生 `/quit` 始终可用。

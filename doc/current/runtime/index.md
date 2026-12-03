@@ -8,6 +8,7 @@
 | [设置与退出操作](settings.md) | `/suite` 设置页与 `/exit` |
 | [Responses 历史 ID 恢复](responses-recovery.md) | `runtime.openAIResponsesAutoRecovery` |
 | [回复结束与询问响铃](completion-notifier.md) | `notify.enabled`、触发边界与终端焦点 |
+| [孤儿会话数据维护](session-cleanup.md) | `/suite cleanup` 的归属检查、隔离与恢复 |
 
 ## 入口与注册
 

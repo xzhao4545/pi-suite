@@ -5,7 +5,7 @@
 import { lstatSync, realpathSync, mkdirSync, writeFileSync, renameSync, unlinkSync, existsSync } from 'node:fs';
 import { readdir, readFile, writeFile, rename, rm, stat, unlink, appendFile } from 'node:fs/promises';
 import { join, relative, sep, isAbsolute } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isTerminal } from './state.ts';
 import { ToolError } from '../runtime/errors.ts';
 import { SNAPSHOT_BYTES, SNAPSHOT_SCROLLBACK, type TerminalSnapshot } from './terminal/snapshot.ts';
@@ -161,16 +161,43 @@ export class JobStore {
   }
   async load(workspace: Workspace, id: string): Promise<JobSummary> {
     const path = join(this.jobDirectory({ id, workspace }), 'job.json'); this.secure(path);
+    const job = await this.readRecord(path, id, workspace.hash);
+    if (job.workspace.key !== workspace.key) throw new ToolError('CORRUPT_HISTORY', 'Mismatched job workspace', id);
+    return job;
+  }
+  private async readRecord(path: string, id: string, hash: string): Promise<JobSummary> {
     const job = JSON.parse(await readFile(path, 'utf8')) as JobSummary;
-    if (job?.schemaVersion !== 1 || job.id !== id || job.workspace?.hash !== workspace.hash || job.workspace.key !== workspace.key ||
+    if (job?.schemaVersion !== 1 || job.id !== id || job.workspace?.hash !== hash || typeof job.workspace.key !== 'string' ||
       !STATES.includes(job.state) || !['pipe', 'pty'].includes(job.mode) || typeof job.command !== 'string' ||
       typeof job.ownerSessionId !== 'string' || !CLEANUP.includes(job.cleanup?.state)) throw new ToolError('CORRUPT_HISTORY', 'Unsupported or mismatched job record', id);
     return job;
   }
+  async *maintenanceHistory(): AsyncGenerator<JobSummary> {
+    this.secure(this.root);
+    const dirs = async (path: string) => readdir(path, {withFileTypes: true}).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' && path === this.root) return []; throw error;
+    });
+    // Workspace queries cannot find every job owned by a session: cwd may differ.
+    for (const workspace of await dirs(this.root)) {
+      if (!HASH.test(workspace.name)) continue;
+      const root = join(this.root, workspace.name); this.secure(root);
+      if (!workspace.isDirectory()) throw new Error(`Invalid job workspace: ${root}`);
+      for (const entry of await dirs(root)) {
+        if (!JOB_ID.test(entry.name)) continue;
+        const path = join(root, entry.name, 'job.json'); this.secure(path);
+        if (!entry.isDirectory()) throw new Error(`Invalid job directory: ${path}`);
+        const job = await this.readRecord(path, entry.name, workspace.name);
+        if (createHash('sha256').update(job.workspace.key).digest('hex') !== workspace.name) throw new Error(`Invalid job workspace hash: ${path}`);
+        yield job;
+      }
+    }
+  }
+  assertRemovable(job: JobSummary): void {
+    if (!isTerminal(job.state) || ['pending', 'unconfirmed'].includes(job.cleanup.state)) throw new ToolError('JOB_OCCUPIED', 'Cannot delete an active or unconfirmed job', job.id);
+  }
   async remove(job: JobSummary): Promise<void> {
     // Check disk state again; the caller's snapshot cannot authorize deleting live history.
-    const stored = await this.load(job.workspace, job.id);
-    if (!isTerminal(stored.state) || ['pending', 'unconfirmed'].includes(stored.cleanup.state)) throw new ToolError('JOB_OCCUPIED', 'Cannot delete an active or unconfirmed job', job.id);
+    this.assertRemovable(await this.load(job.workspace, job.id));
     await rm(this.directory(job), { recursive: true });
   }
 }

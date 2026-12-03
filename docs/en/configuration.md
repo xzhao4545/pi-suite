@@ -27,6 +27,13 @@ Most settings apply after `/reload`. Agent type settings (`agents.types`) edited
 
 Without a TUI, `/suite` prints the effective configuration.
 
+### Cleaning up orphaned session data
+
+Deleting a main session in `/resume` does not remove separately stored subagent sessions, Tasks, Jobs, Workflows, Goals, or schedules. To clean up verified orphans, first exit other Pi instances using the same storage. Start an idle maintenance TUI with `PI_SUITE_MAINTENANCE=1 pi --no-session` (PowerShell: `$env:PI_SUITE_MAINTENANCE='1'; pi --no-session`). Do not open the same storage elsewhere during maintenance.
+
+- `/suite cleanup` scans and quarantines verified orphans automatically, without selecting a session or confirming again. It does not move existing main sessions, files referenced elsewhere or with uncertain ownership, or active jobs or jobs with unconfirmed cleanup.
+- `/suite cleanup list` lists recoverable batches. `/suite cleanup restore <batch-id>` restores the associated data without overwriting existing files. Restore a deleted main session separately from the system trash or a backup. The command does not permanently delete quarantined data.
+
 ## Full example with defaults
 
 ```json

@@ -44,6 +44,12 @@ async function unlock(path: string, token: string): Promise<void> {
   catch (error) { if (code(error) !== 'ENOENT') throw error; }
 }
 
+/** Serialize maintenance with other maintenance processes without taking any store's data lock. */
+export async function withJsonFileLock<T>(path: string, prefix: string, action: () => Promise<T>): Promise<T> {
+  const token = await lock(path, prefix);
+  try { return await action(); } finally { await unlock(path, token); }
+}
+
 export class JsonStore<Data> {
   protected data: Data;
   private queue = Promise.resolve();

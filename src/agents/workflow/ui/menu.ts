@@ -55,7 +55,7 @@ export async function showWorkflow(ctx: ExtensionContext, deps: Deps, task: Owne
         const view = new DetailsView(tui, () => `Subagents ▸ Workflow · ${workflowSummary(task)}`, progress, done,
           actions.map(item => ({...item, run: () => { action = item.label; done(); }})), reader, theme, {navigation, keys});
         view.reader.setContent(progress); reader = view.reader;
-        const off = deps.workflows.manager.subscribe(() => { progress.invalidate(); tui.requestRender(); });
+        const off = deps.workflows.subscribeDisplay(id => { if (id === undefined || id === task.id) { progress.invalidate(); tui.requestRender(); } });
         const timer = setInterval(() => { if (workflowActive(task)) tui.requestRender(); }, 1000); timer.unref();
         const dispose = view.dispose.bind(view);
         return Object.assign(view, {dispose() { dispose(); off(); clearInterval(timer); }});
@@ -108,7 +108,7 @@ export async function showWorkflows(ctx: ExtensionContext, deps: Deps, page: Wor
         items: () => [{value: 'runs', label: 'Runs'}, {value: 'saved', label: 'Saved'}],
         select: (value, done) => { const previous = states[Number(saved)]; saved = value === 'saved'; page.saved = saved;
           states[Number(saved)].focus = previous.focus; changed = true; done(); } }],
-      subscribe: refresh => deps.workflows.subscribe(refresh), refreshOnTick: true, ticking: () => !saved && deps.workflows.list().some(workflowActive),
+      subscribe: refresh => saved ? () => {} : deps.workflows.subscribeDisplay(() => refresh()), refreshOnTick: true, ticking: () => !saved && deps.workflows.hasActive(),
       items: () => saved ? names.map(name => ({value: name, label: name, details: () => {
         const source = sources.get(name)!;
         return {rows: [source.ok ? source.script : [part(source.message, 'error')]]};

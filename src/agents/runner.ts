@@ -21,6 +21,12 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
   const manager = run.sessionManager ?? (record.sessionFile ? SessionManager.open(record.sessionFile)
     : record.persisted ? createChildSession(record.cwd, parent.ctx.sessionManager.getSessionFile(),
       run.type.sessionDir === undefined ? undefined : resourcePath(run.type.sessionDir, record.cwd)) : SessionManager.inMemory(record.cwd));
+  if (record.persisted && run.type.sessionDir !== undefined) {
+    try {
+      const { rememberChildRoot } = await import('../runtime/cleanup/locations.ts');
+      await rememberChildRoot(agentDir, manager.getSessionDir());
+    } catch (error) { process.emitWarning(`Cannot register child session directory for cleanup: ${String(error)}`); }
+  }
   const capture = createStructuredCapture();
   const { session, extensionsResult } = await createAgentSession({ cwd: record.cwd, agentDir, sessionManager: manager,
     settingsManager, resourceLoader: loader, modelRuntime, model: run.model, thinkingLevel: record.thinking,

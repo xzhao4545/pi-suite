@@ -21,13 +21,19 @@
 
 - **Subagent 阅读器**：`src/agents/viewer.ts` 在收到当前 Run 的输出时重新取分支并对账；`src/ui/transcript.ts` 虽缓存条目组件，仍遍历完整记录，视口也先请求全部子组件布局。合成 3,000 条记录、20 行视口的一次变更，条目对账约 2.5 ms、视口约 1.6 ms；未计读取 SDK 分支。仅打开阅读器时触发。若实际长会话出现卡顿，优先复用稳定条目布局；覆盖并发工具更新，保留完整搜索、滚动位置和跟随状态。
 - **`@` 补全**：`src/agents/mentions/provider.ts` 在每次前缀查询重新筛选和排序可见 Run；5,000 条记录时约 3.2 ms，复用候选名单约 0.7 ms。若优化，候选名单按分支、记录生命周期和类型更新，补全与派发仍共享同一可见性规则。
-- **Tasks Dock**：`src/tasks/index.ts` 已缓存任务视图，但每帧仍重新分组、排序和统计；合成 5,000 条任务时约 1.0 ms。保留[常驻摘要](../current/tasks/operations.md#常驻摘要)规则，在任务或完成反馈变化时计算快照，焦点变化只派生当前组。
+- **Tasks Dock**：`src/tasks/index.ts` 已缓存任务视图，但每帧仍重新分组、排序和统计；合成 5,000 条任务时约 1.0 ms。保留[常驻摘要](../../../current/tasks/operations.md#常驻摘要)规则，在任务或完成反馈变化时计算快照，焦点变化只派生当前组。
 
-不改布局、按键、交互、完整搜索和工具分页，不给 Pi 打补丁。当前实现参见 [Workflow](../current/agents/workflow/index.md)、[Jobs](../current/jobs/index.md)、[UI](../current/ui/index.md) 和 [Tasks 操作](../current/tasks/operations.md)。
+不改布局、按键、交互、完整搜索和工具分页，不给 Pi 打补丁。当前实现参见 [Workflow](../../../current/agents/workflow/index.md)、[Jobs](../../../current/jobs/index.md)、[UI](../../../current/ui/index.md) 和 [Tasks 操作](../../../current/tasks/operations.md)。
+
+## 验收与取舍
+
+- Workflow 复用共享分支成员索引；Dock 使用活动快照，普通事件只发按运行 ID 的显示通知。Linux PTY 内运行官方 Pi 1.7.0（100×30，合成 2,000 条 Workflow 与 2,000 个分支锚点）时，绑定后的 Dock 取行和普通进度回调均无分支读取；各项 p95 小于 0.01 ms。此处只计模块回调，不含终端写入、模型网络或首开历史。SDK 回归覆盖实时执行、暂停、跨会话恢复、`wait` 与通知去重。
+- Jobs Monitor 以 128 KiB 分块读取日志，并在块之间让出事件循环。突发输出夹具验证了跨块 UTF-8、OSC、poll 标记、触发顺序与最终排空；超长单行或单个 poll 轮次仍保留完整匹配。
+- 在相同 Linux PTY 的 Pi 阅读组件内对合成数据计时：3,000 条 Transcript 的尾条目更新加视口 p95 约 3.25 ms，5,000 条 Run 的 `@` 候选 p95 约 3.04 ms，5,000 条任务的 Dock 投影 p95 约 0.89 ms。维持这三处现有实现；该结果不代表长真实会话的 SDK 取分支、终端绘制和端到端输入延迟均已验收。
 
 ## 任务清单
 
 - [x] 确认热路径与影响范围
-- [ ] 优化 Workflow 可见性、Dock 快照和进度通知
-- [ ] 限制 Jobs Monitor 单轮处理量
-- [ ] 按真实终端测量决定是否优化阅读器、补全和 Tasks Dock
+- [x] 优化 Workflow 可见性、Dock 快照和进度通知
+- [x] 限制 Jobs Monitor 单轮处理量
+- [x] 按真实终端测量决定不改阅读器、补全和 Tasks Dock

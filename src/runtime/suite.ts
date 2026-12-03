@@ -131,6 +131,22 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   });
 
   let firstBinding = true;
+  let observedFile: string | undefined;
+  let locationWarning = false;
+  // Pi assigns a path at session creation but first writes it with conversation data.
+  // Remember established storage once per binding, never on token/output updates.
+  const rememberLocation = async (ctx: ExtensionContext) => {
+    const session = ctx.sessionManager, file = session.getSessionFile();
+    if (!file || file === observedFile || locationWarning) return;
+    try {
+      const { rememberSession } = await import('./cleanup/locations.ts');
+      if (await rememberSession(getAgentDir(), session)) observedFile = file;
+    } catch (error) {
+      locationWarning = true;
+      ctx.ui.notify(`Cannot record session location for cleanup: ${String(error)}`, 'warning');
+    }
+  };
+  pi.on('turn_end', async (_event, ctx) => { await rememberLocation(ctx); });
   const bindSession = async (ctx: Parameters<SessionBinding["bind"]>[0], reason: "startup" | "reload" | "new" | "resume" | "fork", previousSessionFile?: string) => {
     // Tree navigation has no shutdown event. Revoke the old readers and timers before
     // rebinding, without appending their state into the branch the host just selected.
@@ -142,6 +158,8 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     firstBinding = false; cachedTypes = undefined;
     await prepareClipboard(pi, ctx);
     binding.bind(ctx);
+    observedFile = undefined; locationWarning = false;
+    await rememberLocation(ctx);
     notifier.bind(ctx);
     recovery?.reset(ctx);
     dock.bind(ctx, config.ui.maxRows);

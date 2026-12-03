@@ -11,6 +11,7 @@ import { captureParent } from '../parent.ts';
 import { agentRuntime } from '../runtime.ts';
 import { WORKFLOW_OWNER } from '../registry.ts';
 import { acquireOwner, existingOwner, type OwnerHandle } from '../../runtime/owner.ts';
+import { branchIds } from '../../runtime/branch.ts';
 import type { AgentManager } from '../manager.ts';
 import { appendJournal, readJournal } from './journal.ts';
 import { taskFromEntry, workflowEntryData, type OwnedWorkflowTask, type WorkflowEntryData } from './entry.ts';
@@ -25,12 +26,18 @@ export class WorkflowManager {
   readonly tasks = new Map<string, OwnedWorkflowTask>();
   private runs = new Map<string, {done: Promise<void>; store: WorkflowStore; settled: boolean}>();
   private listeners = new Set<() => void>();
+  private progressListeners = new Set<(id: string) => void>();
   private runtime?: Promise<typeof import('./runtime/run.ts')>;
   private starting = 0;
   closed = false;
   constructor(readonly agents: AgentManager, private jobs: () => JobManager) {}
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   changed = (): void => { for (const listener of [...this.listeners]) listener(); };
+  subscribeProgress(listener: (id: string) => void): () => void {
+    this.progressListeners.add(listener); return () => this.progressListeners.delete(listener);
+  }
+  /** Cosmetic updates must not wake waiters or run the session persistence pass. */
+  progressChanged(id: string): void { for (const listener of [...this.progressListeners]) listener(id); }
   get(id: string): OwnedWorkflowTask {
     const task = this.tasks.get(id);
     if (!task) throw new ToolError('NOT_FOUND', `No workflow ${id}. Use a wf_ ID from this branch.`, id);
@@ -39,7 +46,7 @@ export class WorkflowManager {
   jobManager(): JobManager { return this.jobs(); }
   visible(task: OwnedWorkflowTask, scope: ParentScope): boolean {
     return !scope.run && task.ownerSessionId === scope.ctx.sessionManager.getSessionId()
-      && (task.anchorEntryId === null || scope.ctx.sessionManager.getBranch().some(entry => entry.id === task.anchorEntryId));
+      && (task.anchorEntryId === null || branchIds(scope.ctx.sessionManager).has(task.anchorEntryId));
   }
   restore(entries: WorkflowEntryData[]): void {
     for (const entry of entries) {
@@ -91,7 +98,7 @@ export class WorkflowManager {
         onMeta: meta => { task.meta = meta; task.workflowName = meta.name; },
         journal: {entries: task.replay, append: entry => appendJournal(task.journalPath!, entry)},
         onControl: control => { task.control = control; },
-        onProgress: entries => { updateWorkflowProgressBatch(task, entries); this.changed(); }});
+        onProgress: entries => { updateWorkflowProgressBatch(task, entries); this.progressChanged(task.id); }});
       await host.close();
       completeWorkflowTask(task, result);
     } catch (error) {

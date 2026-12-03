@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -9,6 +9,8 @@ import { agentDir, manager, owner, settled, testShell } from "../support/jobs.ts
 import { host } from "../support/host.ts";
 import type { JobManager } from "../../src/jobs/manager.ts";
 import type { JobSummary } from "../../src/jobs/types.ts";
+import { compileMonitor, POLL_BOUNDARY } from '../../src/jobs/monitors/compile.ts';
+import { JobMonitor, type MonitorEvent } from '../../src/jobs/monitors/runtime.ts';
 
 const shell = testShell();
 const cwd = () => mkdtempSync(join(tmpdir(), "pi-suite-mon-"));
@@ -65,6 +67,27 @@ test("poll-diff fires on changed output; file-watch fires on file events without
     const [watchEvent] = events(jobs, await settled(jobs, watch.id));
     assert.match(watchEvent.lineOrDiff, /^(RENAME|CHANGE) flag$/);
   } finally { await jobs.shutdown(Date.now() + 5000); }
+});
+
+test('bounded monitor reads preserve split UTF-8, OSC frames and final tails', async t => {
+  const dir = cwd(); t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const readSize = 128 * 1024;
+  async function drain(strategy: 'stream' | 'poll-diff', text: string, literal: string) {
+    const path = join(dir, strategy); writeFileSync(path, text);
+    const found: string[] = [];
+    const config = compileMonitor({strategy, triggers: [{id: 'match', literal}]}, 'fixture', shell);
+    const monitor = new JobMonitor(config, JobMonitor.sources([{path, stream: 'stdout'}], false), shell, dir,
+      (event: Omit<MonitorEvent, 'eventId' | 'at'>) => found.push(event.lineOrDiff));
+    await monitor.stop();
+    return found;
+  }
+  // Split a UTF-8 character at the first I/O boundary, then finish a line without LF.
+  const [first, last] = await drain('stream', 'x'.repeat(readSize - 1) + '雪first\r\n雪last', '雪');
+  assert.equal(first?.slice(-6), '雪first'); assert.equal(last, '雪last');
+  // Split the first OSC boundary; the completed second iteration is the only change.
+  const fill = 'x'.repeat(readSize - 3 - 'BASE\n'.length);
+  const changes = await drain('poll-diff', `BASE\n${fill}${POLL_BOUNDARY}READY${POLL_BOUNDARY}READY partial`, 'READY');
+  assert.deepEqual(changes, ['Output changed at line 1: "BASE" -> "READY"']);
 });
 
 const lastToolText = (context: TranscriptContext) => {

@@ -4,8 +4,7 @@
 
 ## 任务索引
 
-- [运行热路径性能](./hot-path-performance.md) — 优先消除 Workflow 对会话分支的重复扫描；按场景优化输出监控、阅读器、补全及 Tasks Dock。
-- [孤儿会话数据清理](./session-cascade-cleanup.md) — `/suite cleanup` 自动判断归属和外部引用，将确认的孤儿数据移入可恢复的隔离区。
+- 暂无待办。
 
 ## 规则
 

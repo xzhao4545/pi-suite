@@ -14,7 +14,13 @@ export function registerSuiteCommand(pi: ExtensionAPI, dock: Dock, notices: Noti
   // Types can refresh saved config without re-registering modules or commands.
   const active = config();
   if (active.commands.exit) pi.registerCommand('exit', { description: 'Quit Pi', handler: async (_args, ctx) => quit(ctx) });
-  pi.registerCommand('suite', { description: 'Configure Pi Suite settings', handler: async (_args, ctx) => {
+  pi.registerCommand('suite', { description: 'Configure Pi Suite or maintain orphaned session data', handler: async (args, ctx) => {
+    const cleanup = /^cleanup(?:\s+|$)(.*)$/s.exec(args.trim());
+    if (cleanup) {
+      try { const { cleanupCommand } = await import('../cleanup/command.ts'); await cleanupCommand(cleanup[1]!, ctx); }
+      catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
+      return;
+    }
     const release = notices.hold();
     try {
       const { showSuiteSettings } = await import('./view.ts');

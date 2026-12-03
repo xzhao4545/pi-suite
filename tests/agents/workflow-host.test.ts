@@ -14,6 +14,9 @@ import { AgentManager } from '../../src/agents/manager.ts';
 import { AGENT_OWNER, WORKFLOW_OWNER } from '../../src/agents/registry.ts';
 import { transcriptText, transcript } from '../../src/agents/records.ts';
 import { workflowRuntime, WorkflowManager } from '../../src/agents/workflow/manager.ts';
+import { WorkflowsModule } from '../../src/agents/workflow/index.ts';
+import { SessionBinding } from '../../src/runtime/binding.ts';
+import { Notifications } from '../../src/runtime/notifications.ts';
 import { workflowEntries, workflowEntryData, taskFromEntry } from '../../src/agents/workflow/entry.ts';
 import { collapse, buildPhaseGroups } from '../../src/agents/workflow/progress/index.ts';
 import { listSavedWorkflows, readSavedWorkflow, resolveWorkflowScript } from '../../src/agents/workflow/saved.ts';
@@ -54,11 +57,15 @@ test('real workflow tool is background, shares schema/gates/wait and restores ch
   try {
     const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     h.faux.setResponses([async () => { entered.resolve(); await release.promise; return fauxAssistantMessage(fauxToolCall('StructuredOutput', {answer: 'ok'})); },
-      fauxAssistantMessage('structured done'), fauxAssistantMessage('plain done')]);
+      () => fauxAssistantMessage(fauxToolCall('wait', {ids: [[...h.manager.tasks.keys()].at(-1)!]})),
+      fauxAssistantMessage('structured done'), fauxAssistantMessage('plain done'), fauxAssistantMessage('Workflow inspected')]);
     const task = await launch(h, {script: script(`const first = await agent('JSON_STEP', {schema: {type: 'object', properties: {answer: {type: 'string'}}, required: ['answer']}, gate: 'test "$PWD" = "${h.root}"; if read input; then exit 1; fi'}); return [first, await agent('FAST_STEP', {gate: 'true', phase: 'Review'})];`)});
     assert.equal(task.status, 'running'); assert.ok(existsSync(task.scriptPath!));
     await entered.promise;
-    const wait = invoke(h, 'wait', {ids: [task.id]}); release.resolve(); await wait;
+    // Run wait as a real host tool call so the idle-notification path cannot start
+    // a concurrent turn while this fixture is waiting directly on a tool definition.
+    const off = h.session.subscribe(event => { if (event.type === 'tool_execution_start' && event.toolName === 'wait') release.resolve(); });
+    try { await h.session.prompt('Wait for the workflow'); await h.idle(); } finally { off(); release.resolve(); }
     assert.equal(task.status, 'completed', task.error); assert.deepEqual(task.value, [{answer: 'ok'}, 'plain done']);
     assert.equal(readFileSync(task.resultPath, 'utf8'), JSON.stringify(task.value, null, 2));
     assert.equal(task.notified, true, 'wait consumes the workflow notification');
@@ -328,7 +335,9 @@ test('native workflow UI wraps phones, keeps exact phases and retains reader/sea
         } else { assert.strictEqual(frame.reader, reader); assert.equal(frame.reader.query, 'literal'); frame.handleInput('\x1b'); }
       }).catch(reject);
     })}} as unknown as ExtensionContext;
-    await showWorkflow(context, {workflows: {manager: h.manager} as never, agents: {} as never, dock: new Dock(), config: () => loadConfig(h.root)}, task);
+    const binding = new SessionBinding(); binding.bind(context);
+    const workflows = new WorkflowsModule(h.pi, binding, new Notifications(h.pi, binding), new Dock(), {} as never, h.manager);
+    await showWorkflow(context, {workflows, agents: {} as never, dock: new Dock(), config: () => loadConfig(h.root)}, task);
     assert.equal(frames, 2); assert.equal(task.status, 'paused');
     task.status = 'completed'; task.control = undefined;
     file(join(h.root, 'workflows', 'browser.js'), script('return "SAVED_SOURCE_MARKER";'));

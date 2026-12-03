@@ -27,6 +27,13 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 没有 TUI 时，`/suite` 输出有效配置。
 
+### 清理孤儿会话数据
+
+在 `/resume` 删除主会话不会移除单独保存的子会话、Tasks、Jobs、Workflow、Goal 或计划任务文件。要清理确认的孤儿数据，先退出其他使用同一存储的 Pi 实例，再用 `PI_SUITE_MAINTENANCE=1 pi --no-session` 启动临时终端会话（PowerShell：`$env:PI_SUITE_MAINTENANCE='1'; pi --no-session`）。维护期间不要在别处打开这些存储。
+
+- `/suite cleanup` 扫描并自动隔离确认的孤儿，不选会话、不二次确认。仍存在的会话、被其他会话引用或归属不明的文件、以及运行中或清理状态未确认的 Job 不移动。
+- `/suite cleanup list` 列出可恢复批次；`/suite cleanup restore <批次 ID>` 放回该批次的关联数据，不覆盖现有文件。主会话若已删除，须从系统回收站或备份另行恢复。清理命令不会永久删除隔离数据。
+
 ## 带默认值的完整示例
 
 ```json
