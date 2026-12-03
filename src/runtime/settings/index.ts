@@ -17,8 +17,10 @@ export function registerSuiteCommand(pi: ExtensionAPI, dock: Dock, notices: Noti
   pi.registerCommand('suite', { description: 'Configure Pi Suite or maintain orphaned session data', handler: async (args, ctx) => {
     const cleanup = /^cleanup(?:\s+|$)(.*)$/s.exec(args.trim());
     if (cleanup) {
+      const release = notices.hold();
       try { const { cleanupCommand } = await import('../cleanup/command.ts'); await cleanupCommand(cleanup[1]!, ctx); }
       catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
+      finally { release(); }
       return;
     }
     const release = notices.hold();

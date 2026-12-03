@@ -33,7 +33,8 @@ export class AgentManager {
   private outputListeners = new Set<(runId: string) => void>();
   private eventListeners = new Set<(kind: AgentEventKind, run: Execution, details: Record<string, unknown>) => void>();
   private closedRuns = new Set<string>();
-  private stops = new Map<string, Promise<StopOutcome>>();
+  private stops = new Map<string, {owner: string; operation: Promise<StopOutcome>}>();
+  private taskAdmissions = new Set<{ownerSessionId: string}>();
   private retained = new Map<string, number>();
   private cleanupTimer?: NodeJS.Timeout;
   constructor(private execute: (run: Execution) => Promise<void>, private stopJobs: (ids: string[]) => Promise<StopOutcome['affected']>) {}
@@ -43,6 +44,12 @@ export class AgentManager {
     if (this.stops.size) return true;
     for (const run of this.runs.values()) if (!run.settled || run.question && !run.question.seen || this.resultPending(run)) return true;
     return false;
+  }
+  cleanupOwners(): Set<string> {
+    const ids = new Set([...this.stops.values()].map(stop => stop.owner));
+    for (const admission of this.taskAdmissions) ids.add(admission.ownerSessionId);
+    for (const run of this.runs.values()) if (!run.settled) ids.add(run.record.ownerSessionId);
+    return ids;
   }
   private resultPending(run: Execution): boolean {
     const parent = run.record.parentRunId ? this.runs.get(run.record.parentRunId) : undefined;
@@ -183,8 +190,12 @@ export class AgentManager {
     if (taskId) {
       requireGeneration(taskGeneration);
       if (!taskStore) throw new ToolError('TASK_SCOPE', 'The direct parent has no task list. Omit taskId or enable the tasks module in the parent.');
-      const task = (await taskStore.snapshot(taskGeneration)).tasks.find(task => task.id === taskId);
-      if (!task?.parentId) throw new ToolError('NOT_FOUND', `No child task ${taskId} in the parent's current list. Use task_list to find a child task ID and its generation.`);
+      const admission = {ownerSessionId: scope.owner!.ownerSessionId};
+      this.taskAdmissions.add(admission);
+      try {
+        const task = (await taskStore.snapshot(taskGeneration)).tasks.find(task => task.id === taskId);
+        if (!task?.parentId) throw new ToolError('NOT_FOUND', `No child task ${taskId} in the parent's current list. Use task_list to find a child task ID and its generation.`);
+      } finally { this.taskAdmissions.delete(admission); }
     }
     // Recheck after task I/O: stop closes subtree admission before awaiting any abort/job cleanup.
     options.signal?.throwIfAborted();
@@ -409,7 +420,7 @@ export class AgentManager {
     const roots = this.records().filter(item => item.id === id && (!runId || item.runId === runId)).map(item => item.runId);
     const stopKey = `${id}:${[...roots].sort().join(',')}`;
     const existing = this.stops.get(stopKey);
-    if (existing) return existing;
+    if (existing) return existing.operation;
     for (const root of roots) this.closedRuns.add(root);
     const targets = [...this.runs.values()].filter(item => roots.includes(item.record.runId) || item.record.ancestors.some(ancestor => roots.includes(ancestor)));
     let requested = false;
@@ -426,7 +437,7 @@ export class AgentManager {
       return { requested: requested || jobs.length > 0, state: this.get(id, record.runId).record.state,
         cleanup: jobs.some(job => job.cleanup === 'unconfirmed' || job.cleanup === 'pending') ? 'unconfirmed' : 'confirmed', affected };
     }).finally(() => this.stops.delete(stopKey));
-    this.stops.set(stopKey, operation);
+    this.stops.set(stopKey, {owner: record.ownerSessionId, operation});
     const cancelled: {target: Execution; queued: boolean}[] = [];
     for (const target of targets) if (active(target.record.state)) {
       requested = true; this.closedRuns.add(target.record.runId);

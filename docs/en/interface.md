@@ -35,7 +35,7 @@ Any other key leaves the Dock and goes to the editor. ← is not intercepted whe
 | `/jobs [finished\|all] [workspace]` | The job browser; see [Jobs](modules/jobs/index.md#jobs-browser). |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | The subagent browser; see [Agents](modules/agents/index.md#subagents-browser). |
 | `/suite` | Settings; see [Configuration](configuration.md#editing-with-suite). |
-| `/suite cleanup` | Quarantine verified orphaned session data in [maintenance mode](configuration.md#cleaning-up-orphaned-session-data). |
+| `/suite cleanup` | [Quarantine verified orphaned session data](configuration.md#cleaning-up-orphaned-session-data). |
 | `/exit` | Quit Pi with cleanup; see [Configuration](configuration.md#shutdown-with-exit). |
 
 ## Browsers and reading views

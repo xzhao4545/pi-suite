@@ -35,6 +35,7 @@ export class JobManager {
   readonly runtimeId: string;
   private store: JobStore;
   private jobs = new Map<string, Owned>();
+  private admissions = new Set<{ownerSessionId: string}>();
   private listeners = new Set<() => void>();
   private stoppingCreators = new Set<string>();
   /** Jobs whose automatic wake was paused by Esc; their results arrive with the next user turn. */
@@ -98,10 +99,15 @@ export class JobManager {
       throw new ToolError('INVALID_ARGS', 'command must be 1-32768 characters, name at most 80, timeoutMs 1-86400000');
     }
     this.admit(signal);
-    const workspace = await resolveWorkspace(request.cwd);
-    if (await this.store.workspaceBytes(workspace) >= LIMITS.workspaceBytes) {
-      throw new ToolError('WORKSPACE_CAPACITY', 'Workspace job history reached 1 GiB; ask the user to delete finished jobs in /jobs');
-    }
+    const admission = {ownerSessionId: request.ownerSessionId};
+    this.admissions.add(admission);
+    let workspace;
+    try {
+      workspace = await resolveWorkspace(request.cwd);
+      if (await this.store.workspaceBytes(workspace) >= LIMITS.workspaceBytes) {
+        throw new ToolError('WORKSPACE_CAPACITY', 'Workspace job history reached 1 GiB; ask the user to delete finished jobs in /jobs');
+      }
+    } finally { this.admissions.delete(admission); }
     this.admit(signal);
     const id = this.store.allocate(workspace);
     const job: JobSummary = {
@@ -494,7 +500,9 @@ export class JobManager {
       try { this.store.saveSync(job); } catch {}
     }
   }
-  hasOccupancy(): boolean {
-    return [...this.jobs.values()].some(item => item.deleting || !item.launched || item.dirty || isActive(item.job));
+  *cleanupOwners(): IterableIterator<string> {
+    for (const admission of this.admissions) yield admission.ownerSessionId;
+    for (const item of this.jobs.values()) if (item.deleting || !item.launched || item.dirty || isActive(item.job)) yield item.job.ownerSessionId;
   }
+  hasOccupancy(): boolean { return !this.cleanupOwners().next().done; }
 }

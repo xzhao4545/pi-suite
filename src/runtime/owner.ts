@@ -7,7 +7,7 @@
  * stays observable but is marked stale so callers refuse new executions until it is idle.
  */
 export interface ExecutionOwner { readonly closed: boolean; busy(): boolean; shutdown(): Promise<void> }
-type ExistingOwner = Pick<ExecutionOwner, 'closed' | 'shutdown'> & Partial<Pick<ExecutionOwner, 'busy'>>;
+type ExistingOwner = Pick<ExecutionOwner, 'closed' | 'shutdown'> & Partial<Pick<ExecutionOwner, 'busy'>> & {cleanupOwners?(): Iterable<string>};
 type Slot<T> = { implementation?: symbol; owner: T };
 export type OwnerHandle<T> = { owner: T; stale?: string };
 

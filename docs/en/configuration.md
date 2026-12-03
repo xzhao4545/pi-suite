@@ -29,10 +29,10 @@ Without a TUI, `/suite` prints the effective configuration.
 
 ### Cleaning up orphaned session data
 
-Deleting a main session in `/resume` does not remove separately stored subagent sessions, Tasks, Jobs, Workflows, Goals, or schedules. To clean up verified orphans, first exit other Pi instances using the same storage. Start an idle maintenance TUI with `PI_SUITE_MAINTENANCE=1 pi --no-session` (PowerShell: `$env:PI_SUITE_MAINTENANCE='1'; pi --no-session`). Do not open the same storage elsewhere during maintenance.
+Deleting a main session in `/resume` does not remove separately stored subagent sessions, Tasks, Jobs, Workflows, Goals, or schedules. Before quarantining or restoring data, exit any **other** Pi instances using the same storage. You can run `/suite cleanup` directly in your current idle Pi terminal; no restart or launch flags are needed.
 
-- `/suite cleanup` scans and quarantines verified orphans automatically, without selecting a session or confirming again. It does not move existing main sessions, files referenced elsewhere or with uncertain ownership, or active jobs or jobs with unconfirmed cleanup.
-- `/suite cleanup list` lists recoverable batches. `/suite cleanup restore <batch-id>` restores the associated data without overwriting existing files. Restore a deleted main session separately from the system trash or a backup. The command does not permanently delete quarantined data.
+- `/suite cleanup` automatically quarantines verified orphans without selecting or confirming. It silently keeps the current session and sessions with unsettled work in this Pi process, even if their main files were removed. Other verified orphans are still quarantined. Retained references and uncertain ownership also prevent moves.
+- `/suite cleanup list` lists recoverable batches and does not require closing other instances. `/suite cleanup restore <batch-id>` restores associated data without overwriting existing files or changing data in use by this Pi process. Restore a deleted main session separately from the system trash or a backup. The command does not permanently delete quarantined data.
 
 ## Full example with defaults
 

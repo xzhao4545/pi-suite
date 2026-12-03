@@ -55,7 +55,7 @@ async function* manifests(agentDir: string) {
   }
 }
 
-export async function quarantine(agentDir: string, items: Candidate[]): Promise<{ids: string[]; moved: number; errors: string[]}> {
+export async function quarantine(agentDir: string, items: Candidate[], occupied: (owner: string) => boolean): Promise<{ids: string[]; moved: number; errors: string[]}> {
   if (!items.length) return {ids: [], moved: 0, errors: []};
   const batch = validate(agentDir, {version: 1, id: randomUUID(), items});
   const wanted = new Map(items.map(item => [pathKey(item.path), item]));
@@ -74,6 +74,7 @@ export async function quarantine(agentDir: string, items: Candidate[]): Promise<
   }
   const errors: string[] = [], eligible: Candidate[][] = [];
   for (const group of groups.values()) {
+    if (occupied(group[0]!.owner)) continue;
     try {
       for (const item of group) {
         const dest = destination(item);
@@ -84,7 +85,8 @@ export async function quarantine(agentDir: string, items: Candidate[]): Promise<
       eligible.push(group);
     } catch (error) { errors.push(`${group[0]!.owner}: ${String(error)}`); }
   }
-  batch.items = eligible.flat().filter(item => !reserved.has(item));
+  const movable = eligible.filter(group => !occupied(group[0]!.owner));
+  batch.items = movable.flat().filter(item => !reserved.has(item));
   if (batch.items.length) {
     const dir = logDir(agentDir);
     await inspect(agentDir, dir);
@@ -98,32 +100,36 @@ export async function quarantine(agentDir: string, items: Candidate[]): Promise<
   }
   const ids = new Set<string>();
   let moved = 0;
-  for (const group of eligible) {
+  for (const group of movable) {
     for (const item of group) {
-      ids.add(reserved.get(item) ?? batch.id);
+      if (occupied(item.owner)) break;
       try {
         const dest = destination(item);
         await mkdir(dirname(dest), {recursive: true, mode: 0o700});
         const parent = await inspect(item.base, dirname(dest));
         if (!parent?.isDirectory() || parent.dev !== item.stamp.dev || await inspect(item.base, dest)
           || !matches(await inspect(item.base, item.path), item.stamp)) throw new Error('Source or destination changed');
+        if (occupied(item.owner)) break;
         await rename(item.path, dest); moved++;
+        ids.add(reserved.get(item) ?? batch.id);
       } catch (error) { errors.push(`${item.path}: ${String(error)}`); break; }
     }
   }
   return {ids: [...ids], moved, errors};
 }
 
-export async function restore(agentDir: string, id: string): Promise<{restored: number; errors: string[]}> {
+export async function restore(agentDir: string, id: string, occupied: () => ReadonlySet<string>): Promise<{restored: number; errors: string[]}> {
   const {items} = await load(agentDir, id);
   let restored = 0;
   const errors: string[] = [];
   for (const item of items) {
+    if (occupied().has(item.owner)) continue;
     const dest = stash(id, item.path);
     try {
       const source = await inspect(item.base, item.path), saved = await inspect(item.base, dest);
       if (!saved && matches(source, item.stamp)) continue; // Never moved, or already restored.
       if (source || !matches(saved, item.stamp)) throw new Error('Restore conflict or quarantined item missing/changed');
+      if (occupied().has(item.owner)) continue;
       await rename(dest, item.path); restored++;
     } catch (error) { errors.push(`${item.path}: ${String(error)}`); }
   }

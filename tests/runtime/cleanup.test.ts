@@ -12,12 +12,14 @@ import type { WorkflowEntryData } from '../../src/agents/workflow/entry.ts';
 import { goalPath, GoalStore } from '../../src/goal/store.ts';
 import { schedulePath } from '../../src/agents/schedules/store.ts';
 import { JobStore } from '../../src/jobs/store.ts';
+import { acquireRuntime } from '../../src/jobs/runtime.ts';
 import type { JobSummary } from '../../src/jobs/types.ts';
 import { taskPath } from '../../src/tasks/index.ts';
 import { emptyTasks } from '../../src/tasks/types.ts';
 import { rememberChildRoot, rememberSession } from '../../src/runtime/cleanup/locations.ts';
 import { orphanCandidates } from '../../src/runtime/cleanup/scan.ts';
 import { host } from '../support/host.ts';
+import { testShell } from '../support/jobs.ts';
 
 function conversation(cwd: string, dir: string, parentSession?: string) {
   const session = SessionManager.create(cwd, dir, {parentSession});
@@ -28,7 +30,7 @@ async function writeJson(path: string, value: unknown) {
   await mkdir(dirname(path), {recursive: true}); await writeFile(path, JSON.stringify(value));
 }
 
-test('offline /suite cleanup quarantines only a proven orphan group across modules and can restore it', async t => {
+test('normal TUI cleanup silently keeps occupied sessions, quarantines other orphans and can restore them', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pi-suite-orphans-')));
   let disposeHost: (() => Promise<void>) | undefined;
   t.after(async () => {
@@ -88,24 +90,31 @@ test('offline /suite cleanup quarantines only a proven orphan group across modul
   await assert.rejects(orphanCandidates(agentDir), /ENOENT|unavailable/);
   await rename(detached, customDir);
 
-  const {session, notices, dispose} = await host({root: agentDir});
+  const active = conversation(agentDir, mainDir), activeId = active.getSessionId();
+  const activeTasks = taskPath(agentDir, activeId);
+  await writeJson(activeTasks, emptyTasks());
+  const {session, notices, dispose} = await host({root: agentDir, sessionManager: active});
   disposeHost = dispose;
   const command = session.extensionRunner.getCommand('suite')!;
+  await rm(active.getSessionFile()!);
+  const held = conversation(other, mainDir), heldId = held.getSessionId();
+  assert.equal(await rememberSession(agentDir, held), true);
+  const running = acquireRuntime(agentDir);
+  assert.equal(running.mode, 'active');
+  const heldJob = await running.manager.start({ownerSessionId: heldId, anchorEntryId: null, cwd: other, command: 'read line'}, testShell());
+  await rm(held.getSessionFile()!);
   const ctx = {...session.extensionRunner.createContext(), isIdle: () => true} as ExtensionCommandContext;
-  const env = process.env.PI_SUITE_MAINTENANCE;
-  t.after(() => { if (env === undefined) delete process.env.PI_SUITE_MAINTENANCE; else process.env.PI_SUITE_MAINTENANCE = env; });
-  delete process.env.PI_SUITE_MAINTENANCE;
-  await command.handler('cleanup', ctx);
-  assert.match(notices.at(-1)!.text, /PI_SUITE_MAINTENANCE=1/);
+  await command.handler('cleanup', {...ctx, isIdle: () => false});
+  assert.match(notices.at(-1)!.text, /idle Pi terminal/);
   for (const file of selected) await stat(file);
-  process.env.PI_SUITE_MAINTENANCE = '1';
   await command.handler('cleanup', ctx);
   const summary = notices.find(item => item.text.includes(`Quarantined ${selected.length} item(s)`));
   assert.ok(summary, JSON.stringify(notices));
   const batch = /batch ([\w-]+)/.exec(summary.text)![1];
   for (const file of selected) await assert.rejects(stat(file), {code: 'ENOENT'});
-  await stat(preserved);
-  await command.handler('cleanup list', ctx);
+  await stat(preserved); await stat(activeTasks); await stat(jobs.directory(heldJob));
+  assert.ok(!notices.some(notice => notice.text.includes(activeId) || notice.text.includes(heldId) || notice.text.includes(heldJob.id)));
+  await command.handler('cleanup list', {...ctx, isIdle: () => false});
   assert.match(notices.at(-1)!.text, new RegExp(batch));
   // Simulate interruption before the first task move. The original manifest must
   // remain usable after a retry, including items that were already quarantined.
@@ -113,6 +122,8 @@ test('offline /suite cleanup quarantines only a proven orphan group across modul
   await command.handler('cleanup', ctx);
   assert.match(notices.at(-1)!.text, new RegExp(`Quarantined 1 item\\(s\\) · batch ${batch}`));
   await assert.rejects(stat(task), {code: 'ENOENT'});
+  await command.handler('cleanup', ctx);
+  assert.equal(notices.at(-1)!.text, 'Quarantined 0 item(s).');
   await writeFile(task, 'new data');
   await command.handler(`cleanup restore ${batch}`, ctx);
   assert.match(notices.at(-1)!.text, /Restore conflict/);
@@ -123,5 +134,10 @@ test('offline /suite cleanup quarantines only a proven orphan group across modul
   await command.handler('cleanup list', ctx);
   assert.match(notices.at(-1)!.text, /No recoverable cleanup batches/);
   for (const file of selected) await stat(file);
+  await running.manager.stop(heldJob.id);
+  await command.handler('cleanup', ctx);
+  assert.match(notices.at(-1)!.text, /Quarantined [1-9]\d* item/);
+  await assert.rejects(stat(jobs.directory(heldJob)), {code: 'ENOENT'});
+  await stat(activeTasks);
   assert.equal(basename(preserved).endsWith('.jsonl'), true);
 });

@@ -28,7 +28,7 @@ export class WorkflowManager {
   private listeners = new Set<() => void>();
   private progressListeners = new Set<(id: string) => void>();
   private runtime?: Promise<typeof import('./runtime/run.ts')>;
-  private starting = 0;
+  private starting = new Map<string, string>();
   closed = false;
   constructor(readonly agents: AgentManager, private jobs: () => JobManager) {}
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -80,9 +80,9 @@ export class WorkflowManager {
     {cwd: scope.ctx.cwd, ...scope.owner!, recordPath: files.recordPath, resultPath: files.resultPath, notified: false, children: [] as OwnedWorkflowTask['children']});
     if (replay?.truncated) updateWorkflowProgressBatch(task, [{type: 'workflow_log', message: 'Resume journal has an incomplete final append; only its complete prefix is available.'}]);
     const store = new WorkflowStore(workflowEntryData(task));
-    this.starting++;
+    this.starting.set(id, task.ownerSessionId);
     try { await store.save(workflowEntryData(task)); }
-    finally { this.starting--; }
+    finally { this.starting.delete(id); }
     // Quit can race the initial disk write, before a Worker has been admitted.
     if (this.closed || this.agents.closed) throw new ToolError('CLOSING', 'Pi quit before the workflow could launch. Start it after reopening Pi.');
     this.tasks.set(id, task);
@@ -139,9 +139,14 @@ export class WorkflowManager {
     if (requested) task.abortController.abort();
     await this.finished(id); return requested;
   }
+  cleanupOwners(): Set<string> {
+    const ids = new Set(this.starting.values());
+    for (const [id, run] of this.runs) if (!run.settled) ids.add(this.get(id).ownerSessionId);
+    return ids;
+  }
   /** Keep the owner through initial admission and the final result write, as well as Worker execution. */
   busy(): boolean {
-    if (this.starting) return true;
+    if (this.starting.size) return true;
     for (const run of this.runs.values()) if (!run.settled) return true;
     return false;
   }
