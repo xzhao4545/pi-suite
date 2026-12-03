@@ -7,6 +7,7 @@
 | [模型工具契约](tools.md) | 共享 ID、列表、读取、等待、停止的参数与返回，工具显示，错误码 |
 | [设置与退出操作](settings.md) | `/suite` 设置页与 `/exit` |
 | [Responses 历史 ID 恢复](responses-recovery.md) | `runtime.openAIResponsesAutoRecovery` |
+| [回复结束与询问响铃](completion-notifier.md) | `notify.enabled`、触发边界与终端焦点 |
 
 ## 入口与注册
 
@@ -43,7 +44,7 @@
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
   "tasks": { "reminders": true },
-  "notify": { "title": true, "bell": true },
+  "notify": { "enabled": true },
   "agents": { "display": "status", "maxConcurrent": 10, "maxConcurrentForeground": 0, "maxDepth": 3, "persistSessions": true,
     "types": {}, "mentions": true, "scheduling": true, "workflows": true },
   "jobs": { "display": "status", "detachKey": "ctrl+]", "returnKey": "ctrl+g", "transferKey": "ctrl+t" }

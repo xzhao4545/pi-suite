@@ -1,12 +1,14 @@
 # Dock 显示修正：Jobs 计时与任务组顺序
 
+显示改动已实施；归档保留 Jobs 计时与任务组顺序未做实体 Dock 复测的记录。
+
 ## 目标
 
 - Dock 的 Jobs 行与 Agents 行一样，在活动期间按秒刷新运行时间。
 - Dock 的 Tasks 分区按组 ID 固定显示顺序，焦点规则只决定预算不足时保留哪些行。
 - 预算不足时每个组都优先保留未完成子任务，已完成子任务优先折叠。
 
-同一规划中的 [Subagent 与 Workflow 执行 owner 跨加载替换](../finished/pi-suite/agents/execution-owner-reload.md) 已归档。
+同一规划中的 [Subagent 与 Workflow 执行 owner 跨加载替换](../agents/execution-owner-reload.md) 已归档。
 
 ## Jobs Dock 运行时间刷新
 
@@ -164,11 +166,11 @@ Tasks  8/13
 
 ## 相关 current 文档
 
-- [Pi 子代理执行与记录](../current/agents/runtime.md)
-- [公共运行时](../current/runtime/index.md)
-- [统一界面](../current/ui/index.md)
-- [执行任务](../current/jobs/index.md)
-- [任务操作与显示](../current/tasks/operations.md)
+- [Pi 子代理执行与记录](../../../current/agents/runtime.md)
+- [公共运行时](../../../current/runtime/index.md)
+- [统一界面](../../../current/ui/index.md)
+- [执行任务](../../../current/jobs/index.md)
+- [任务操作与显示](../../../current/tasks/operations.md)
 
 ## 任务列表
 

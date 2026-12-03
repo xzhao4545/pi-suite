@@ -55,6 +55,8 @@
 - [统一 Dock 与任务显示协调阶段](./pi-suite/ui-coordination.md) — 必要 agent/job 详情、父子预算、选中/阻塞任务和询问压缩摘要；Linux SDK/组件验收。
 - [完整 Starship footer 联动阶段](./pi-suite/footer-integration.md) — 实际发布入口、真实模块并存、三尺寸、数量槽位、缺失模块与显式 Dock 显示；Linux SDK 验收。
 - [状态栏图标与 simple 布局](./pi-suite/ui/icons/index.md) — goal 动态图标、子代理/job 数量、Git 方向箭头与命名配置独立应用；Linux SDK 与 pi-starship 0.66.0 渲染验收。
+- [Dock 显示修正](./pi-suite/ui/dock-display.md) — Jobs 每秒计时、时长与 token 格式、Agents 模型名和 Tasks 焦点折叠；Jobs 计时与任务组顺序未做实体 Dock 复测。
+- [回复结束提示](./pi-suite/ui/notify-reminder.md) — 终端失焦时的回复结束与询问 BEL、Goal 续跑和 Esc 抑制；自动化验证通过，实体终端未手动验收。
 - [Jobs / Subagents 列表与主界面性能](./pi-suite/ui/list-performance.md) — 流式输出独立通知、分支成员索引、列表快照与可见窗口绘制；布局与操作保持不变。
 - [Subagents 统一浏览布局](./pi-suite/ui/subagents/index.md) — 顶部导航、状态/范围筛选、纯记录列表、Types 详情与共享操作栏；Linux SDK 三尺寸及运行控制验收。
 - [目标生命周期与状态摘要基础阶段](./pi-suite/goal-core.md) — 宿主恢复、用户控制、预算、分支归属与状态发布。

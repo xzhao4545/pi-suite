@@ -4,8 +4,8 @@
 
 ## 任务索引
 
-- [Dock 显示修正](./dock-display.md) — 运行时间每秒刷新与单位显示、token 紧凑显示、Agents 行显示模型；Tasks 分区按组 ID 排序并只展开焦点组。
-- [回复结束提示](./notify-reminder.md) — 窗口在后台时，回复结束或 `ask_user` 等待用户，写一次 BEL，具体如何提示由终端决定；终端焦点上报、Goal 续跑与 Esc 中断的抑制规则。
+- [运行热路径性能](./hot-path-performance.md) — 优先消除 Workflow 对会话分支的重复扫描；按场景优化输出监控、阅读器、补全及 Tasks Dock。
+- [孤儿会话数据清理](./session-cascade-cleanup.md) — `/suite cleanup` 自动判断归属和外部引用，将确认的孤儿数据移入可恢复的隔离区。
 
 ## 规则
 

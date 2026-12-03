@@ -11,7 +11,7 @@
 | 调用时绑定的会话已不是当前会话 | 直接返回 `cancelled` |
 | subagent | 问题交给直接父级回答，期限由父级回答单独计算，见 [父级回答](../agents/operations.md#父级回答) |
 
-`modules.ask` 为 `false` 时主会话不注册 `ask_user`。
+`modules.ask` 为 `false` 时主会话不注册 `ask_user`。主会话表单首次渲染时可触发[终端响铃](../runtime/completion-notifier.md#触发边界)。
 
 ## 参数
 

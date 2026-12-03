@@ -1,5 +1,7 @@
 # 回复结束提示：响铃
 
+功能已实施并通过自动化验证；Windows Terminal、SSH、tmux 的实体终端链路未手动验收。当前规则见[回复结束与询问响铃](../../../current/runtime/completion-notifier.md)。
+
 ## 目标
 
 - Pi 停止输出并等待用户时，若终端窗口明确在后台，写一次 BEL；不修改终端标题，具体如何提示由终端的响铃设置决定（例如 Windows Terminal 会自己在标签页上显示铃铛）。
@@ -104,10 +106,10 @@
 
 ## 相关 current 文档
 
-- [公共运行时](../current/runtime/index.md)
-- [目标管理](../current/goal/index.md)
-- [ask 接口与操作](../current/ask/index.md)
-- [设置与退出操作](../current/runtime/settings.md)
+- [公共运行时](../../../current/runtime/index.md)
+- [目标管理](../../../current/goal/index.md)
+- [ask 接口与操作](../../../current/ask/index.md)
+- [设置与退出操作](../../../current/runtime/settings.md)
 
 ## 任务列表
 
@@ -120,5 +122,5 @@
 - [x] 确认宿主重试期间 `agent_settled` 的行为并用测试覆盖
 - [x] typecheck 与全量测试通过
 - [x] 用户文档 `docs/en`、`docs/zh` 的 configuration 页面
-- [ ] 实现完成后把焦点监听与触发规则写入 `doc/current/runtime/`、`doc/current/ask/`、`doc/current/goal/`
+- [x] 把焦点监听与触发规则写入 `doc/current/runtime/`，从 `doc/current/ask/`、`doc/current/goal/` 引用
 - [ ] 真实终端手动验证
