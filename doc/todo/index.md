@@ -6,6 +6,7 @@
 
 - [Dock 显示修正](./dock-display.md) — 运行时间每秒刷新与单位显示、token 紧凑显示、Agents 行显示模型；Tasks 分区按组 ID 排序并只展开焦点组。
 - [回复结束提示](./notify-reminder.md) — 窗口在后台时，回复结束或 `ask_user` 等待用户，写一次 BEL，具体如何提示由终端决定；终端焦点上报、Goal 续跑与 Esc 中断的抑制规则。
+- [Jobs / Subagents 列表性能](./list-performance.md) — 将全量历史加载、快照更新与可见行绘制解耦，消除大列表的首屏和交互卡顿。
 
 ## 规则
 
