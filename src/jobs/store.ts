@@ -172,7 +172,7 @@ export class JobStore {
       typeof job.ownerSessionId !== 'string' || !CLEANUP.includes(job.cleanup?.state)) throw new ToolError('CORRUPT_HISTORY', 'Unsupported or mismatched job record', id);
     return job;
   }
-  async *maintenanceHistory(): AsyncGenerator<JobSummary> {
+  async *maintenanceHistory(onRecordError: (path: string, error: unknown) => void): AsyncGenerator<JobSummary> {
     this.secure(this.root);
     const dirs = async (path: string) => readdir(path, {withFileTypes: true}).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT' && path === this.root) return []; throw error;
@@ -184,10 +184,14 @@ export class JobStore {
       if (!workspace.isDirectory()) throw new Error(`Invalid job workspace: ${root}`);
       for (const entry of await dirs(root)) {
         if (!JOB_ID.test(entry.name)) continue;
-        const path = join(root, entry.name, 'job.json'); this.secure(path);
-        if (!entry.isDirectory()) throw new Error(`Invalid job directory: ${path}`);
-        const job = await this.readRecord(path, entry.name, workspace.name);
-        if (createHash('sha256').update(job.workspace.key).digest('hex') !== workspace.name) throw new Error(`Invalid job workspace hash: ${path}`);
+        const path = join(root, entry.name, 'job.json');
+        let job: JobSummary;
+        try {
+          this.secure(path);
+          if (!entry.isDirectory()) throw new Error(`Invalid job directory: ${path}`);
+          job = await this.readRecord(path, entry.name, workspace.name);
+          if (createHash('sha256').update(job.workspace.key).digest('hex') !== workspace.name) throw new Error(`Invalid job workspace hash: ${path}`);
+        } catch (error) { onRecordError(path, error); continue; }
         yield job;
       }
     }

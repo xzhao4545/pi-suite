@@ -57,6 +57,23 @@ function decode(value: unknown, generation: string): TaskData {
   if (!Value.Check(storeSchema, value)) throw new Error('Invalid version or task data');
   validateHierarchy(value); return value;
 }
+
+// The task directory can also contain unversioned, flat task lists. Recognize the
+// distinct on-disk shape, not just a missing version; malformed Suite files must fail.
+const foreignTaskStore = Type.Object({ nextId: Type.Integer({minimum: 1}), tasks: Type.Array(Type.Object({
+  id: Type.String(), subject: Type.String(), description: Type.Optional(Type.String()), activeForm: Type.Optional(Type.String()),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('in_progress'), Type.Literal('completed')]),
+  blockedBy: Type.Array(Type.String()), blocks: Type.Array(Type.String()),
+  owner: Type.Optional(Type.String()), metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  createdAt: Type.Integer(), updatedAt: Type.Integer(),
+}, {additionalProperties: false}), {minItems: 1}) }, {additionalProperties: false});
+
+export function cleanupTaskSnapshot(path: string): Promise<TaskData | null> {
+  return new JsonStore<TaskData | null>(path, null, value =>
+    Value.Check(foreignTaskStore, value) ? null : decode(value, initialGeneration(path)), 'TASK').snapshot();
+}
+
+const initialGeneration = (path: string) => `initial:${createHash('sha256').update(path).digest('hex')}`;
 const display = (data: TaskData): TaskDisplay[] => taskViews(data).map(({ id, title, parentId, status, updatedAt, progress }) =>
   ({ id, title, parentId, status, updatedAt, progress }));
 const complete = (data: TaskData) => data.tasks.length > 0 && taskViews(data).every(task => task.status === 'done');
@@ -68,7 +85,7 @@ export class TaskStore extends JsonStore<TaskData> {
   constructor(path?: string, legacy?: Promise<unknown>) {
     // Readers/processes of an uninitialized or v3 file must agree before the first locked
     // commit. Clear then replaces this capability with a fresh, unpredictable generation.
-    const initial = emptyTasks(path ? `initial:${createHash('sha256').update(path).digest('hex')}` : undefined);
+    const initial = emptyTasks(path ? initialGeneration(path) : undefined);
     super(path, initial, value => decode(value, initial.generation), 'TASK');
     this.initialGeneration = initial.generation;
     this.ready = legacy ? legacy.then(value => { this.data = decode(value, initial.generation); }) : Promise.resolve();

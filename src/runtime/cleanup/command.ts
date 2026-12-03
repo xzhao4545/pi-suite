@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { getAgentDir, SettingsManager, type ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
+import { formatSize, getAgentDir, SettingsManager, type ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import { AGENT_OWNER, WORKFLOW_OWNER } from '../../agents/registry.ts';
 import { globals, key } from '../../jobs/registry.ts';
 import { withJsonFileLock } from '../json-store.ts';
@@ -9,7 +9,7 @@ import { sanitizeText } from '../text.ts';
 import { maintenanceDir, rememberVerifiedHome } from './locations.ts';
 import { inspect, matches, pathKey } from './paths.ts';
 import { orphanCandidates } from './scan.ts';
-import { batches, quarantine, restore } from './quarantine.ts';
+import { batches, quarantine, quarantinedBytes, restore } from './quarantine.ts';
 import { coordinated, enableCoordination, readOccupancy, withCoordination } from './occupancy.ts';
 
 export async function cleanupCommand(args: string, ctx: ExtensionCommandContext): Promise<void> {
@@ -52,6 +52,7 @@ export async function cleanupCommand(args: string, ctx: ExtensionCommandContext)
     ctx.ui.notify('Local cleanup coordination enabled. Reload Pi to register this session.', 'info');
     return;
   }
+  if (!action) ctx.ui.notify('Starting cleanup: scanning for orphaned session data…', 'info');
   const online = await coordinated(agentDir);
   const custom = action === 'restore' ? undefined : process.env.PI_CODING_AGENT_SESSION_DIR || SettingsManager.create(ctx.cwd, agentDir,
     {projectTrusted: ctx.isProjectTrusted()}).getSessionDir();
@@ -66,7 +67,7 @@ export async function cleanupCommand(args: string, ctx: ExtensionCommandContext)
       const result = await restore(agentDir, id!, protectedIds);
       report(ctx, `Restored ${result.restored} item(s)`, result.errors);
     } else {
-      if (!discovery!.groups.length) { report(ctx, 'Quarantined 0 item(s)', []); return; }
+      if (!discovery!.groups.length) return {ids: [], moved: [], errors: [], warnings: discovery!.warnings};
       const verified = await orphanCandidates(agentDir, scope, protectedIds(), remote?.sources);
       const candidates = new Map(discovery!.groups.map(group => [group.home.id, group]));
       const ready = [];
@@ -88,17 +89,28 @@ export async function cleanupCommand(args: string, ctx: ExtensionCommandContext)
         const ids = protectedIds();
         return [...members.get(owner)!].some(id => ids.has(id));
       });
-      report(ctx, `Quarantined ${result.moved} item(s)${result.ids.length ? ` · batch ${result.ids.join(', ')}` : ''}`, result.errors);
+      return {...result, warnings: verified.warnings};
     }
   };
-  if (online) await withCoordination(agentDir, db => apply(readOccupancy(db)));
-  else await withJsonFileLock(join(root, 'operation.lock'), 'CLEANUP', async () => {
-    if (await coordinated(agentDir)) throw new Error('Cleanup coordination was enabled. Reload Pi and retry.');
-    await apply();
-  });
+  const result = online ? await withCoordination(agentDir, db => apply(readOccupancy(db)))
+    : await withJsonFileLock(join(root, 'operation.lock'), 'CLEANUP', async () => {
+      if (await coordinated(agentDir)) throw new Error('Cleanup coordination was enabled. Reload Pi and retry.');
+      return apply();
+    });
+  if (!result) return;
+  // Size is for display only: don't hold the coordination lock while walking moved directories.
+  let size: string;
+  try { size = formatSize(await quarantinedBytes(result.moved)); }
+  catch (error) {
+    size = 'size unavailable';
+    result.warnings.push(`Could not measure quarantined data: ${String(error)}`);
+  }
+  const batch = result.ids.length ? ` · batch ${result.ids.join(', ')}` : '';
+  report(ctx, `Cleanup complete: Quarantined ${result.moved.length} item(s) · ${size}${batch}`, result.errors, result.warnings);
 }
 
-function report(ctx: ExtensionCommandContext, headline: string, errors: string[]): void {
+function report(ctx: ExtensionCommandContext, headline: string, errors: string[], warnings: string[] = []): void {
   ctx.ui.notify(`${headline}.`, errors.length ? 'error' : 'info');
+  for (const warning of warnings) ctx.ui.notify(sanitizeText(warning), 'warning');
   for (const error of errors) ctx.ui.notify(sanitizeText(error), 'error');
 }

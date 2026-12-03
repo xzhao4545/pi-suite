@@ -5,9 +5,9 @@ import { active, recordWorkspace, type AgentRecord } from '../../agents/types.ts
 import { goalPath, GoalStore } from '../../goal/store.ts';
 import { schedulePath, ScheduleStore } from '../../agents/schedules/store.ts';
 import { JobStore } from '../../jobs/store.ts';
-import type { JobSummary } from '../../jobs/types.ts';
+import { errnoCode, type JobSummary } from '../../jobs/types.ts';
 import { taskPath } from '../../tasks/index.ts';
-import { TaskStore } from '../../tasks/store.ts';
+import { cleanupTaskSnapshot } from '../../tasks/store.ts';
 import { contains, inspect, pathKey, referenceKey, stamp } from './paths.ts';
 import { identifyDirectory, locations, SESSION_ID, verifyDirectory, type Home } from './locations.ts';
 import { addId, agentReferences, entries, legacyOwnerPath, readSessions, references, workflowReferences, type References } from './sessions.ts';
@@ -17,8 +17,16 @@ type Group = {id: string; home?: Home; blockers: Set<string>; items: Map<string,
 type ReferenceSource = {path: string; refs: References};
 
 type PlannedGroup = {home: Home; items: Candidate[]; sessionIds: Set<string>};
+type SidecarKind = 'tasks' | 'goals' | 'schedules';
+type RecordKind = SidecarKind | 'jobs' | 'workflows';
+type ReferenceTargetKind = 'jobs' | 'subagents' | 'workflows';
+const possibleReferences: Record<RecordKind, readonly ReferenceTargetKind[]> = {
+  tasks: ['jobs', 'subagents'], schedules: ['subagents'], goals: ['jobs', 'subagents', 'workflows'],
+  jobs: ['jobs', 'subagents', 'workflows'], workflows: ['jobs', 'subagents', 'workflows'],
+};
+
 export async function orphanCandidates(directory: string, extraRoot?: string, occupied: ReadonlySet<string> = new Set(),
-  liveReferences: readonly {owner: string; refs: References}[] = []): Promise<{groups: PlannedGroup[]; skipped: string[]}> {
+  liveReferences: readonly {owner: string; refs: References}[] = []): Promise<{groups: PlannedGroup[]; skipped: string[]; warnings: string[]}> {
   const agentDir = await realpath(directory), registry = await locations(agentDir);
   const sessions = await readSessions(agentDir, registry.sessions, registry.childRoots, extraRoot);
   const registryByOwner = new Map(registry.sessions.map(home => [home.id, home]));
@@ -27,6 +35,39 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   const sources: ReferenceSource[] = sessions.map(item => ({path: item.path, refs: item.refs}));
   const workspaces = new Set(sessions.map(item => item.header.cwd));
   const runs = new Map<string, AgentRecord>(), workflowOwners = new Map<string, string>();
+  const unavailableWorkspaces = new Set<string>();
+  const warnings: string[] = [], uncertainKinds = new Set<string>();
+
+  async function inWorkspace<T>(workspace: string, read: () => Promise<T>): Promise<T | undefined> {
+    const key = pathKey(workspace);
+    if (unavailableWorkspaces.has(key)) return;
+    try { return await read(); }
+    catch (error) {
+      if (errnoCode(error) !== 'ENOENT') throw error;
+      // A removed checkout is not a missing session root. Keep its groups, but don't abort other workspaces.
+      unavailableWorkspaces.add(key);
+    }
+  }
+
+  async function readSidecar<T>(base: string, file: string, kind: SidecarKind, target: Group | undefined, read: () => Promise<T | null>) {
+    try {
+      const info = await inspect(base, file);
+      if (!info) return;
+      if (!info.isFile()) throw new Error(`Not a regular ${kind} file`);
+      const data = await read();
+      if (data == null) return;
+      if (target) addItem(target, {base, path: file, kind, stamp: stamp(info)});
+      return data;
+    } catch (error) {
+      retainUnreadable(kind, file, error, target);
+    }
+  }
+  function retainUnreadable(kind: RecordKind, path: string, error: unknown, target?: Group) {
+    // Preserve the owner (if known) and any candidates that may rely on this record for ownership or references.
+    target?.blockers.add(`Unverified ${kind} file: ${path}`);
+    for (const kindToKeep of possibleReferences[kind]) uncertainKinds.add(kindToKeep);
+    warnings.push(`Skipped ${kind} file ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   function group(id: string): Group {
     if (!SESSION_ID.test(id)) throw new Error(`Invalid cleanup owner: ${id}`);
@@ -68,7 +109,7 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   for (const home of registry.sessions) {
     // Keep all recorded source paths for fork protection, not just the latest file location.
     if (!knownIds.has(home.id)) claim(group(home.id), home.file);
-    await verifyDirectory(home.workspace);
+    await inWorkspace(home.workspace.path, () => verifyDirectory(home.workspace));
     workspaces.add(home.workspace.path);
   }
   for (const item of sessions) {
@@ -99,8 +140,11 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
       const parent = legacyOwnerPath(item, id);
       if (!target.home && parent && contains(join(agentDir, 'sessions'), parent) && isAbsolute(recordWorkspace(self[0]!))) {
         const root = await identifyDirectory(dirname(parent));
-        const workspace = await identifyDirectory(recordWorkspace(self[0]!));
-        target.home = {id, file: parent, root, workspace}; claim(target, parent); workspaces.add(workspace.path);
+        const cwd = recordWorkspace(self[0]!);
+        const workspace = await inWorkspace(cwd, () => identifyDirectory(cwd));
+        if (workspace) {
+          target.home = {id, file: parent, root, workspace}; claim(target, parent); workspaces.add(workspace.path);
+        }
       }
     }
   }
@@ -112,14 +156,22 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
     for (const run of await entries(agentDir, path)) {
       if (!/^wf_[a-f0-9]{12}$/.test(run.name)) continue;
       const folder = join(path, run.name), file = join(folder, 'run.json');
-      if (!(await inspect(agentDir, file))?.isFile()) throw new Error(`Missing workflow record: ${file}`);
-      const data = decodeWorkflowEntry(JSON.parse(await readFile(file, 'utf8')));
-      if (data.id !== run.name || data.ownerSessionId !== owner.name || pathKey(data.recordPath) !== pathKey(file)) {
-        throw new Error(`Mismatched workflow ownership: ${file}`);
+      let data;
+      const refs = references();
+      try {
+        if (!(await inspect(agentDir, file))?.isFile()) throw new Error('Missing or invalid workflow record');
+        data = decodeWorkflowEntry(JSON.parse(await readFile(file, 'utf8')));
+        if (data.id !== run.name || data.ownerSessionId !== owner.name || pathKey(data.recordPath) !== pathKey(file)) {
+          throw new Error('Mismatched workflow ownership');
+        }
+        workflowReferences(refs, data);
+      } catch (error) {
+        retainUnreadable('workflows', file, error, knownIds.has(owner.name) ? undefined : group(owner.name));
+        continue;
       }
       if (workflowOwners.has(data.id)) throw new Error(`Duplicate workflow ID: ${data.id}`);
       workflowOwners.set(data.id, owner.name);
-      const refs = references(); workflowReferences(refs, data); sources.push({path: folder, refs});
+      sources.push({path: folder, refs});
       for (const child of data.children) saveRun(child);
       if (!knownIds.has(owner.name)) {
         const target = group(owner.name);
@@ -132,7 +184,7 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   const jobs = new JobStore(agentDir);
   const jobRecords: JobSummary[] = [];
   const seenJobs = new Set<string>();
-  for await (const job of jobs.maintenanceHistory()) {
+  for await (const job of jobs.maintenanceHistory((path, error) => retainUnreadable('jobs', path, error))) {
     if (seenJobs.has(job.id)) throw new Error(`Duplicate job ID: ${job.id}`);
     seenJobs.add(job.id); jobRecords.push(job);
   }
@@ -155,45 +207,54 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   }
 
   const actor = (owner: string): Group | undefined => ownersBySession.get(owner) ?? (!knownIds.has(owner) ? group(owner) : undefined);
+  const sessionCwds = new Map(sessions.map(session => [session.header.id, session.header.cwd]));
   for (const workspace of workspaces) {
-    const base = await realpath(workspace), path = join(base, '.pi', 'tasks');
-    for (const item of await entries(base, path)) {
+    const listing = await inWorkspace(workspace, async () => {
+      const base = await realpath(workspace);
+      return {base, items: await entries(base, join(base, '.pi', 'tasks'))};
+    });
+    if (!listing) continue;
+    const {base, items} = listing;
+    for (const item of items) {
       const id = /^tasks-(.+)\.json$/.exec(item.name)?.[1];
       if (!id || !SESSION_ID.test(id)) continue;
       const file = taskPath(base, id), target = actor(id);
-      if (!(await inspect(base, file))?.isFile()) throw new Error(`Invalid task file: ${file}`);
-      const data = await new TaskStore(file).snapshot();
-      const refs = references(); for (const task of data.tasks) for (const job of task.jobIds) addId(refs, job);
+      const data = await readSidecar(base, file, 'tasks', target, () => cleanupTaskSnapshot(file));
+      if (!data) continue;
+      const refs = references();
+      for (const task of data.tasks) {
+        addId(refs, task.owner);
+        for (const job of task.jobIds) addId(refs, job);
+      }
       sources.push({path: file, refs});
       if (target) {
-        const cwd = target.id === id ? target.home?.workspace.path : sessions.find(session => session.header.id === id)?.header.cwd;
-        if (!cwd || pathKey(await realpath(cwd)) !== pathKey(base)) target.blockers.add(`Unverified task workspace: ${file}`);
-        await sidecar(target, base, file, 'tasks');
+        const cwd = target.id === id ? target.home?.workspace.path : sessionCwds.get(id);
+        const canonical = cwd && await inWorkspace(cwd, () => realpath(cwd));
+        if (!canonical || pathKey(canonical) !== pathKey(base)) target.blockers.add(`Unverified task workspace: ${file}`);
       }
     }
   }
   const goals = join(agentDir, 'pi-suite', 'goals');
   for (const item of await entries(agentDir, goals)) {
     if (!item.name.startsWith('session-')) continue;
-    const id = decodeURIComponent(item.name.slice('session-'.length));
+    const id = item.name.slice('session-'.length);
     if (!SESSION_ID.test(id)) continue;
-    const file = goalPath(agentDir, id), info = await inspect(agentDir, file);
-    if (!info) continue;
-    if (!info.isFile()) throw new Error(`Invalid Goal file: ${file}`);
-    const data = await new GoalStore(file, id).snapshot(), refs = references();
+    const file = goalPath(agentDir, id);
+    const data = await readSidecar(agentDir, file, 'goals', actor(id), () => new GoalStore(file, id).snapshot());
+    if (!data) continue;
+    const refs = references();
     for (const entry of [...data.goal?.waitFor ?? [], ...data.goal?.reason?.wait?.waitFor ?? []]) addId(refs, entry);
     sources.push({path: file, refs});
-    const target = actor(id); if (target) await sidecar(target, agentDir, file, 'goals');
   }
   const schedules = join(agentDir, 'pi-suite', 'agents', 'schedules');
   for (const item of await entries(agentDir, schedules)) {
     const id = /^(.+)\.json$/.exec(item.name)?.[1]; if (!id || !SESSION_ID.test(id)) continue;
     const file = schedulePath(agentDir, id);
-    if (!(await inspect(agentDir, file))?.isFile()) throw new Error(`Invalid schedule file: ${file}`);
-    const data = await new ScheduleStore(file).snapshot(), refs = references();
+    const data = await readSidecar(agentDir, file, 'schedules', actor(id), () => new ScheduleStore(file).snapshot());
+    if (!data) continue;
+    const refs = references();
     for (const entry of data.jobs) { addId(refs, entry.lastAgentId); addId(refs, entry.lastRunId); }
     sources.push({path: file, refs});
-    const target = actor(id); if (target) await sidecar(target, agentDir, file, 'schedules');
   }
 
   const normalized = new Map<string, string>(), liveProtected = new Set<Group>();
@@ -221,10 +282,16 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   for (const target of groups.values()) {
     const ids = sessionIds.get(target) ?? new Set([target.id]);
     if (!target.items.size || liveProtected.has(target) || knownIds.has(target.id) || [...ids].some(id => occupied.has(id))) continue;
+    if ([...target.items.values()].some(item => uncertainKinds.has(item.kind))) continue;
+    if (target.home && unavailableWorkspaces.has(pathKey(target.home.workspace.path))) continue;
+    if ([...ids].some(id => {
+      const cwd = sessionCwds.get(id);
+      return cwd && unavailableWorkspaces.has(pathKey(cwd));
+    })) continue;
     if (!target.home) { target.blockers.add('No verified location for the missing main session'); }
     else if (await inspect(target.home.root.path, target.home.file)) target.blockers.add(`Owner path still exists: ${target.home.file}`);
     if (target.blockers.size || !target.home) skipped.push(`${target.id}: ${[...target.blockers].join('; ')}`);
     else eligible.push({home: target.home, items: [...target.items.values()], sessionIds: ids});
   }
-  return {groups: eligible, skipped};
+  return {groups: eligible, skipped, warnings};
 }

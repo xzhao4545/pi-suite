@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rename } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
@@ -55,8 +55,8 @@ async function* manifests(agentDir: string) {
   }
 }
 
-export async function quarantine(agentDir: string, items: Candidate[], occupied: (owner: string) => boolean): Promise<{ids: string[]; moved: number; errors: string[]}> {
-  if (!items.length) return {ids: [], moved: 0, errors: []};
+export async function quarantine(agentDir: string, items: Candidate[], occupied: (owner: string) => boolean): Promise<{ids: string[]; moved: string[]; errors: string[]}> {
+  if (!items.length) return {ids: [], moved: [], errors: []};
   const batch = validate(agentDir, {version: 1, id: randomUUID(), items});
   const wanted = new Map(items.map(item => [pathKey(item.path), item]));
   const reserved = new Map<Candidate, string>();
@@ -99,7 +99,7 @@ export async function quarantine(agentDir: string, items: Candidate[], occupied:
     await rename(temp, path);
   }
   const ids = new Set<string>();
-  let moved = 0;
+  const moved: string[] = [];
   for (const group of movable) {
     for (const item of group) {
       if (occupied(item.owner)) break;
@@ -110,12 +110,25 @@ export async function quarantine(agentDir: string, items: Candidate[], occupied:
         if (!parent?.isDirectory() || parent.dev !== item.stamp.dev || await inspect(item.base, dest)
           || !matches(await inspect(item.base, item.path), item.stamp)) throw new Error('Source or destination changed');
         if (occupied(item.owner)) break;
-        await rename(item.path, dest); moved++;
+        await rename(item.path, dest);
+        moved.push(dest);
         ids.add(reserved.get(item) ?? batch.id);
       } catch (error) { errors.push(`${item.path}: ${String(error)}`); break; }
     }
   }
   return {ids: [...ids], moved, errors};
+}
+
+/** Count logical file bytes, not allocated blocks. Never read contents or follow links. */
+export async function quarantinedBytes(paths: readonly string[]): Promise<number> {
+  const pending = [...paths];
+  let bytes = 0;
+  for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+    const info = await lstat(path);
+    if (info.isFile()) bytes += info.size;
+    else if (info.isDirectory()) for (const name of await readdir(path)) pending.push(join(path, name));
+  }
+  return bytes;
 }
 
 export async function restore(agentDir: string, id: string, occupied: () => ReadonlySet<string>): Promise<{restored: number; errors: string[]}> {
