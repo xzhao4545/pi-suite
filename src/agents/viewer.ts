@@ -12,6 +12,7 @@ import { editAgentModel } from './model-editor.ts';
 import type { SuiteConfig } from '../runtime/config.ts';
 import type { ScrollView } from '../ui/scroll.ts';
 import { jobActions, type ViewerDeps } from '../jobs/viewer.ts';
+import { timedJob } from '../jobs/viewer/metadata.ts';
 import { isActive as jobActive } from '../jobs/state.ts';
 import { ViewerNavigation } from '../ui/viewer/navigation.ts';
 import { agentInformation } from '../ui/viewer/agent-information.ts';
@@ -19,7 +20,7 @@ import { WORKING_INTERVAL_MS, workingLine } from '../ui/working.ts';
 import { PresentationTicker } from '../ui/ticker.ts';
 import { agentDetails } from './viewer-info.ts';
 import { showDetails } from '../ui/details.ts';
-import { displayName as jobName, jobCompactStatus, jobLabel, jobStatus } from '../jobs/index.ts';
+import { displayName as jobName, jobCompactStatus, jobStatus } from '../jobs/index.ts';
 import { browse, browseState, compareActivity } from '../ui/browser.ts';
 import { jobDetailView } from '../jobs/query.ts';
 import type { JobSummary } from '../jobs/types.ts';
@@ -31,22 +32,24 @@ export async function showAgentJobs(ctx: ExtensionContext, deps: AgentJobViewer,
   try { for (; !navigation.closed;) {
     // Creator ancestry selects the entire execution subtree, including jobs left by
     // collected children. Task references and another run of this agent do not confer ownership.
-    const current = () => deps.viewer.jobs.createdBy([runId]).filter(jobActive);
-    if (!current().length) { ctx.ui.notify('No active jobs for this run'); return; }
-    let displayed = new Map<string, JobSummary>();
+    const current = () => deps.viewer.jobs.createdBy([runId], jobActive);
+    const initial = current();
+    if (!initial.length) { ctx.ui.notify('No active jobs for this run'); return; }
+    let first: JobSummary[] | undefined = initial, displayed = new Map<string, JobSummary>(), measuredAt = performance.now();
     const selected = await browse(ctx, deps.viewer.dock, { title: 'Subagents', page: 'Jobs', scope: 'Run subtree', state: viewState, navigation,
       selection: item => ({name: jobName(displayed.get(item.value)!)}),
       layout: {truncatePrimary: ({item, maxWidth, theme}) => {
-        const job = displayed.get(item.value)!;
+        const job = timedJob(displayed.get(item.value)!, measuredAt);
         return executionRow(jobName(job), jobStatus(job), jobCompactStatus(job), maxWidth, theme);
       }},
-      subscribe: refresh => deps.viewer.jobs.control().subscribe(refresh), ticking: () => current().length > 0,
+      subscribe: refresh => deps.viewer.jobs.control().subscribe(refresh), ticking: () => displayed.size > 0,
       // Index the item snapshot once: native layout must not rescan creator ancestry per row.
       items: () => {
-        const items = current().sort((a, b) => compareActivity(a, b, jobActive));
+        const items = (first ?? current()).sort((a, b) => compareActivity(a, b, jobActive));
+        first = undefined; measuredAt = performance.now();
         displayed = new Map(items.map(job => [job.id, job]));
-        return items.map(job => ({ value: job.id, status: job.state, label: jobName(job), display: jobLabel(job),
-          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(job, true) }));
+        return items.map(job => ({ value: job.id, label: jobName(job),
+          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(timedJob(job, measuredAt), true) }));
       },
     });
     if (selected === undefined) return;
@@ -60,8 +63,9 @@ export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 
   const get = () => agents.manager.get(id, runId());
   const canStop = () => { const run = get().run; return Boolean(!readonly && run && !run.settled && active(run.record.state) && run.record.state !== 'stopping'); };
   const canMessage = () => {
+    if (readonly) return false;
     const { record, run } = get(), scope = agents.scope(ctx);
-    if (readonly || agents.manager.get(id).record.runId !== record.runId) return false;
+    if (agents.manager.get(id).record.runId !== record.runId) return false;
     if (!run || run.settled) return !active(record.state) && !agents.manager.isStopping(id) && agents.manager.visible(record, scope);
     // The public state can still say running while the SDK session is closing.
     if (!active(run.record.state) || run.record.state === 'queued' || run.record.state === 'stopping') return false;
@@ -123,6 +127,8 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
   let refresh: (() => void) | undefined;
   // Keep the run lease current even while a nested page owns the screen.
   const unsubscribe = manager.subscribe(() => { syncRun(); refresh?.(); });
+  // A busy owner reused across reloads may still deliver partial output on the lifecycle channel.
+  const unsubscribeOutput = manager.subscribeOutput?.(output => { if (output === runId) refresh?.(); });
   try { for (; !navigation.closed;) {
     syncRun();
     dock.setDetail(true);
@@ -178,5 +184,5 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
       if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}), 'text', navigation);
       else if (action !== 'stop' || canStop()) await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
-  } } finally { unsubscribe(); release(); }
+  } } finally { unsubscribe(); unsubscribeOutput?.(); release(); }
 }

@@ -11,7 +11,7 @@ import { openReading, readingRows, readingText, readingWindow } from './reading.
 import { DoubleLeft, type ViewerNavigation } from './viewer/navigation.ts';
 import { controlRows, cycle, divider, displayText, emptyRow, focusLabel, keyHint, paneHeading, readerHeading, recordStyle, selectedRow, separator, statusLabels, statusRow, titleRow, type BrowseChoice, type BrowseControl, type BrowseSelection, type DisplayText } from './browser-chrome.ts';
 export type { BrowseChoice, BrowseControl, BrowseSelection } from './browser-chrome.ts';
-import { detailsContent, type StructuredDetails } from './structured-details.ts';
+import { detailsText, type StructuredDetails } from './structured-details.ts';
 
 export interface BrowseItem extends SelectItem { search?: string; status?: string; display?: DisplayText; details?: () => string | StructuredDetails | Component | undefined }
 export type BrowseLayout = Omit<SelectListLayoutOptions, 'truncatePrimary'> & {
@@ -29,6 +29,8 @@ export const browseState = (): BrowseState => ({ query: '', readers: new Map() }
 /** One page of a multi-page command: its own list state plus the shared page switcher. */
 export interface BrowsePage { state: BrowseState; pages: BrowseChoice; navigation?: ViewerNavigation }
 export interface BrowseOptions {
+  /** Optional decoration after fuzzy ranking, without reloading the source rows. */
+  decorateMatches?: (items: BrowseItem[]) => BrowseItem[];
   title: string; items: () => BrowseItem[]; state: BrowseState;
   /** Page tabs live in the title row and switch with 1–9 or [ ]; they are not a focus stop. */
   pages?: BrowseChoice;
@@ -38,8 +40,10 @@ export interface BrowseOptions {
   /** Total before domain filters, when the page exposes a larger scope than items(). */
   total?: () => number;
   controls?: BrowseControl[];
-  subscribe?: (refresh: () => void) => () => void;
+  subscribe?: (refresh: (defer?: boolean) => void) => () => void;
   ticking?: () => boolean;
+  /** Clock-driven sources without a stable row snapshot (e.g. schedules). */
+  refreshOnTick?: boolean;
   actions?: (item: BrowseItem, done: (value?: string) => void) => DetailAction[];
   /** Enter always resolves the selected value; pages only name what that opens. */
   open?: string;
@@ -56,9 +60,15 @@ export class BrowserView extends Container {
   readonly capturesViewportInput = true;
   private input = new Input({ prompt: '' });
   private list!: SelectList;
+  private painted?: {items: BrowseItem[]; start: number; rows: number; view: SelectList};
+  private source: BrowseItem[] = [];
   private items: BrowseItem[] = [];
+  private indices = new Map<string, number>();
   private total = 0;
-  private fingerprint = '';
+  private query?: string;
+  private listRows = 0;
+  private dirty = true;
+  private deferred = false;
   private visibleRows = 8;
   private focus: BrowseFocus;
   private bar: ActionBar;
@@ -78,12 +88,24 @@ export class BrowserView extends Container {
     this.bar = new ActionBar(() => this.actions(), request => this.composer.open(request));
     this.input.setValue(options.state.query);
     this.update();
-    // Streaming events share one render request; elapsed-time ticks only read live snapshots.
-    this.unsubscribe = options.subscribe?.(() => {
-      this.refreshTimer ??= setTimeout(() => { this.refreshTimer = undefined; tui.requestRender(); }, 40);
+    // Lifecycle updates must be visible on the next paint or input. Streaming output
+    // only changes live ordering, so it can wait for the existing repaint batch.
+    this.unsubscribe = options.subscribe?.((defer = false) => {
+      if (!defer) this.dirty = true;
+      this.refreshTimer ??= setTimeout(() => {
+        this.refreshTimer = undefined;
+        if (this.deferred) this.dirty = true;
+        this.deferred = false; tui.requestRender();
+      }, 40);
+      this.deferred ||= defer;
     });
     if (options.ticking) {
-      this.clock = setInterval(() => { if (options.ticking!()) tui.requestRender(); }, 1000);
+      this.clock = setInterval(() => {
+        if (!options.ticking!()) return;
+        if (options.refreshOnTick) this.dirty = true;
+        else this.syncDetails();
+        tui.requestRender();
+      }, 1000);
       this.clock.unref();
     }
   }
@@ -93,38 +115,66 @@ export class BrowserView extends Container {
   }
   override invalidate(): void { this.list.invalidate(); this.reader?.invalidate(); }
   getSelectedItem(): SelectItem | null { return this.list.getSelectedItem(); }
-  private selectedItem(): BrowseItem | undefined { return this.items.find(item => item.value === this.list?.getSelectedItem()?.value); }
+  private selectedItem(): BrowseItem | undefined { return (this.list?.getSelectedItem() as BrowseItem | null) ?? undefined; }
   private actions(): DetailAction[] {
     const item = this.selectedItem();
     return item ? this.options.actions?.(item, this.done) ?? [] : [];
   }
-  private update(reset = false): void {
-    const oldIndex = this.items.findIndex(item => item.value === this.list?.getSelectedItem()?.value);
-    const all = this.options.items().map(item => ({ ...item, label: item.display ? displayText(item.display, this.theme) : sanitizeText(item.label).replace(/[\r\n\t]/g, ' '),
-      description: item.description === undefined ? undefined : sanitizeText(item.description).replace(/[\r\n\t]/g, ' ') }));
-    this.total = this.options.total?.() ?? all.length;
-    this.items = fuzzyFilter(all, this.options.state.query, item => item.search ?? `${item.label} ${item.description ?? ''}`);
-    const fingerprint = JSON.stringify([this.visibleRows, this.items.map(item => [item.value, item.label, item.description, item.status])]);
-    if (reset || fingerprint !== this.fingerprint || !this.list) {
-      const previous = reset ? undefined : this.list?.getSelectedItem()?.value ?? this.options.state.selected;
-      const index = this.items.findIndex(item => item.value === previous);
-      // Native SelectList still owns selection and scrolling. Its selectedText callback receives
-      // the complete visible row, so background and marker do not require a parallel renderer.
-      this.list = new SelectList(this.items, this.visibleRows, { ...getSelectListTheme(),
-        selectedText: text => selectedRow(text, this.leftWidth, this.theme, this.active('list')) }, {
-        ...this.options.layout, truncatePrimary: context => {
-          const text = this.options.layout?.truncatePrimary?.({...context, theme: this.theme}) ?? truncateToWidth(context.text, context.maxWidth, '');
-          return (context.item as BrowseItem).display ? text : recordStyle(text, (context.item as BrowseItem).status, this.theme);
-        },
-      });
-      this.list.setSelectedIndex(index >= 0 ? index : reset ? 0 : Math.max(0, Math.min(oldIndex, this.items.length - 1)));
-      this.list.onSelectionChange = () => this.changed();
-      this.list.onSelect = () => this.select();
-      this.list.onCancel = () => this.done();
-      this.fingerprint = fingerprint;
+  private update(resetSelection = false): void {
+    const query = this.options.state.query, rebuild = this.dirty || query !== this.query;
+    if (resetSelection && !rebuild) {
+      this.list.setSelectedIndex(0);
+      this.syncDetails();
     }
-    this.changed();
+    if (!rebuild && this.listRows === this.visibleRows) return;
+    const previous = this.selectedItem()?.value ?? this.options.state.selected;
+    const oldIndex = previous === undefined ? 0 : this.indices.get(previous) ?? 0;
+    const reset = resetSelection || this.query !== undefined && query !== this.query;
+    if (this.dirty) {
+      this.source = this.options.items().map(item => ({ ...item, label: item.display ? displayText(item.display, this.theme) : sanitizeText(item.label).replace(/[\r\n\t]/g, ' '),
+        description: item.description === undefined ? undefined : sanitizeText(item.description).replace(/[\r\n\t]/g, ' ') }));
+      this.total = this.options.total?.() ?? this.source.length;
+      this.dirty = false;
+    }
+    if (rebuild) {
+      const matched = fuzzyFilter(this.source, query, item => item.search ?? `${item.label} ${item.description ?? ''}`);
+      this.items = this.options.decorateMatches?.(matched) ?? matched;
+      this.indices = new Map(this.items.map((item, index) => [item.value, index]));
+      this.painted = undefined;
+      this.query = query;
+    }
+    // Native SelectList owns navigation/scrolling; resize need only give it a new row budget.
+    this.list = this.createList(this.items);
+    this.listRows = this.visibleRows;
+    const index = previous === undefined ? undefined : this.indices.get(previous);
+    this.list.setSelectedIndex(reset ? 0 : index ?? oldIndex);
+    this.list.onSelectionChange = () => this.syncDetails();
+    this.list.onSelect = () => this.select();
+    this.list.onCancel = () => this.done();
+    if (rebuild) this.syncDetails();
     this.setFocus(this.focus);
+  }
+  private createList(items: BrowseItem[]): SelectList {
+    return new SelectList(items, this.visibleRows, { ...getSelectListTheme(),
+      selectedText: text => selectedRow(text, this.leftWidth, this.theme, this.active('list')) }, {
+      ...this.options.layout, truncatePrimary: context => {
+        const text = this.options.layout?.truncatePrimary?.({...context, theme: this.theme}) ?? truncateToWidth(context.text, context.maxWidth, '');
+        return (context.item as BrowseItem).display ? text : recordStyle(text, (context.item as BrowseItem).status, this.theme);
+      },
+    });
+  }
+  private renderList(): string[] {
+    const {minPrimaryColumnWidth: min, maxPrimaryColumnWidth: max} = this.options.layout ?? {};
+    // Variable description columns need the full set for width measurement. For fixed columns,
+    // paint only the native centered slice. The browser already clips the native overflow line.
+    if (min !== undefined && max !== undefined && min !== max || this.items.length <= this.visibleRows) return this.list.render(this.leftWidth);
+    const index = this.indices.get(this.selectedItem()!.value)!;
+    const start = Math.max(0, Math.min(index - Math.floor(this.visibleRows / 2), this.items.length - this.visibleRows));
+    if (this.painted?.items !== this.items || this.painted.start !== start || this.painted.rows !== this.visibleRows) {
+      this.painted = {items: this.items, start, rows: this.visibleRows, view: this.createList(this.items.slice(start, start + this.visibleRows))};
+    }
+    this.painted.view.setSelectedIndex(index - start);
+    return this.painted.view.render(this.leftWidth);
   }
   private setFocus(focus: BrowseFocus): void {
     this.focus = this.options.state.focus = focus === 'details' && !this.reader ? 'list' : focus;
@@ -138,20 +188,22 @@ export class BrowserView extends Container {
     const prefix = `${focusLabel(label, active, this.theme)} `;
     return truncateToWidth(prefix + render(Math.max(1, width - visibleWidth(prefix))), width);
   }
-  private changed(): void {
-    const value = this.list.getSelectedItem()?.value;
+  private syncDetails(): void {
+    const item = this.selectedItem(), value = item?.value;
     this.options.state.selected = value;
     // A confirmation belongs to one record. Moving selection cannot stop the next one.
     if (value !== this.actionOwner) { this.bar.disarm(); this.actionOwner = value; }
-    const item = this.items.find(item => item.value === value);
     const details = item?.details?.();
     if (!item || details === undefined) { this.reader = undefined; return; }
-    // Each identity retains its own search and scroll when another row or action is opened.
-    const content = typeof details === 'string' ? new Text(sanitizeText(details), 0, 0)
-      : 'rows' in details ? detailsContent(details, this.theme) : details;
+    // Keep native wrapping and the reader's search/scroll state across unchanged details.
+    const text = typeof details === 'string' ? sanitizeText(details) : 'rows' in details ? detailsText(details, this.theme) : undefined;
     this.reader = this.options.state.readers.get(item.value);
-    if (this.reader) this.reader.setContent(content);
-    else { this.reader = new ScrollView(content); this.options.state.readers.set(item.value, this.reader); }
+    if (this.reader && text !== undefined) this.reader.setText(text);
+    else {
+      const content = text === undefined ? details as Component : new Text(text, 0, 0);
+      if (this.reader) this.reader.setContent(content);
+      else { this.reader = new ScrollView(content); this.options.state.readers.set(item.value, this.reader); }
+    }
   }
   private select(): void { const value = this.list.getSelectedItem()?.value; if (value !== undefined) this.done(value); }
   private setQuery(query: string): void { this.input.setValue(query); this.options.state.query = query; this.update(true); }
@@ -213,7 +265,7 @@ export class BrowserView extends Container {
     this.visibleRows = Math.max(1, listHeight - 1);
     this.update();
     const listLines = readingWindow([paneHeading('List', this.leftWidth, this.active('list'), this.theme),
-      ...this.items.length ? this.list.render(this.leftWidth) : [this.empty()]], listHeight);
+      ...this.items.length ? this.renderList() : [this.empty()]], listHeight);
     const detailsHeight = split ? height : height - listHeight;
     const detailsWidth = split ? width - this.leftWidth - 3 : width;
     const detailBody = this.reader?.viewport(detailsWidth, Math.max(0, detailsHeight - 1), () => this.tui.requestRender()) ?? [];
@@ -284,7 +336,7 @@ export class BrowserView extends Container {
       const page = pages?.items().find((_page, index) => index < 9 && matchesKey(data, String(index + 1) as KeyId));
       const control = controls.find(control => matchesKey(data, control.key));
       if (page && page.value !== pages!.selected()) pages!.select(page.value, this.done);
-      else if (control) cycle(control, this.done);
+      else if (control) { cycle(control, this.done); this.dirty = true; }
     }
   }
 }

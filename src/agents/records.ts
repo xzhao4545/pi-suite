@@ -30,8 +30,10 @@ export function decodeAgentRecord(value: unknown, source = 'session entry'): Age
   return value as AgentRecord;
 }
 /** Pi's disk open can repair files. Its in-memory tree migrates and reads without writes. */
-export function readAgentSession(path: string): SessionManager {
-  const content = readFileSync(path, 'utf8'), entries = parseSessionEntries(content), header = entries[0];
+export function readAgentSession(path: string): SessionManager { return parseAgentSession(readFileSync(path, 'utf8'), path); }
+
+export function parseAgentSession(content: string, path: string): SessionManager {
+  const entries = parseSessionEntries(content), header = entries[0];
   // Pi's parser skips malformed lines. Saved suite history must report corruption rather
   // than silently presenting an earlier result; migration/tree construction still use Pi.
   if (entries.length !== content.split('\n').reduce((count, line) => count + (line.trim() ? 1 : 0), 0)) {

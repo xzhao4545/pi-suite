@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { SessionBinding } from '../runtime/binding.ts';
+import { branchIds } from '../runtime/branch.ts';
 import type { NotificationDetails, Notifications, NotificationView } from '../runtime/notifications.ts';
 import type { Settlement, Waitable } from '../runtime/wait.ts';
 import type { StatusPublisher } from '../ui/status.ts';
@@ -16,7 +17,7 @@ import { isWorkflowGate, type JobSummary, type Workspace } from './types.ts';
 import type { MonitorEvent } from './monitors/runtime.ts';
 import type { HandsFreeUpdate } from './monitors/hands-free.ts';
 import type { JobControl } from './control.ts';
-import { listJobs, selectJobRows, type ListQuery, type ListRow, type SessionScope } from './query.ts';
+import { listJobs, selectJobRows, type ListQuery, type ListRow, type ListScope, type SessionScope } from './query.ts';
 
 export { displayName } from './launch/name.ts';
 function seconds(ms: number | undefined): string { return ms === undefined ? '' : `${(ms / 1000).toFixed(1)}s`; }
@@ -39,9 +40,6 @@ export function jobCompactStatus(job: JobSummary): DisplayField[][] {
   const warning = {text: `cleanup ${job.cleanup.state}`, state: `cleanup ${job.cleanup.state}`};
   return job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed'
     ? [[state, {text: ' · ', tone: 'dim'}, warning], [warning]] : [[state]];
-}
-export function jobLabel(job: JobSummary): DisplayField[] {
-  return [{text: displayName(job)}, {text: ' · ', tone: 'dim'}, ...jobStatus(job)];
 }
 /** First line of every job result: `job_3fa1c2d0 completed · exit 0 · 12.4s · pipe`. */
 export function summaryLine(job: JobSummary): string {
@@ -99,7 +97,8 @@ export class JobsModule implements Waitable {
   readonly prefix = 'job_';
   private handle?: RuntimeHandle;
   private unsubscribe?: () => void;
-  private readonly ticker = new PresentationTicker(() => this.status.detailsVisible('jobs'), () => this.publishActivities());
+  private activityJobs: JobSummary[] = [];
+  private readonly ticker = new PresentationTicker(() => this.status.detailsVisible('jobs'), () => this.publishActivities(true));
   private queued = new Set<string>();
   /** Monitor event count already handed to Notifications per job; a higher count re-enqueues. */
   private queuedEvents = new Map<string, number>();
@@ -119,10 +118,16 @@ export class JobsModule implements Waitable {
     if (handle.mode === 'unavailable') throw new ToolError('RUNTIME_UNAVAILABLE', handle.reason);
     return handle.mode === 'active' ? handle.manager : handle.control.jobs;
   }
-  createdBy(runIds: string[]): JobSummary[] {
+  createdBy(runIds: string[], matches?: (job: JobSummary) => boolean): JobSummary[] {
     const handle = this.runtime();
-    if (handle.mode === 'active') return handle.manager.createdBy(runIds);
-    if (handle.mode === 'restricted' && handle.control.version !== 1) return handle.control.jobs.createdBy(runIds);
+    if (handle.mode === 'active') {
+      const jobs = handle.manager.createdBy(runIds, matches);
+      return matches ? jobs.filter(matches) : jobs;
+    }
+    if (handle.mode === 'restricted' && handle.control.version !== 1) {
+      const jobs = handle.control.jobs.createdBy(runIds);
+      return matches ? jobs.filter(matches) : jobs;
+    }
     throw new ToolError('RUNTIME_UNAVAILABLE', handle.mode === 'unavailable' ? handle.reason
       : 'The older jobs runtime (control bridge v1) cannot list jobs created by agent runs; reading history and stopping jobs still work. Restart Pi to upgrade');
   }
@@ -133,33 +138,43 @@ export class JobsModule implements Waitable {
     throw new ToolError('RUNTIME_UNAVAILABLE', handle.mode === 'unavailable' ? handle.reason
       : `The older jobs runtime (control bridge v${handle.control.version}) cannot list every job of this session; use job_list with scope "workspace". Reading history and stopping jobs still work`);
   }
-  private sessionScope(ctx: ExtensionContext, restricted = false): SessionScope {
-    const sessionId = ctx.sessionManager.getSessionId(), branch = new Set(ctx.sessionManager.getBranch().map(entry => entry.id));
+  private sessionScope(ctx: ExtensionContext, restricted = false, matches?: (job: JobSummary) => boolean): SessionScope {
+    const sessionId = ctx.sessionManager.getSessionId(), branch = branchIds(ctx.sessionManager);
     const roots = new Set(restricted ? [] : this.creatorRoots());
-    return {jobs: () => [...(restricted ? this.control().activeIds(sessionId).map(id => this.control().peek(id)) : this.sessionJobs(sessionId)),
-      ...(roots.size ? this.createdBy([...roots]) : [])], visible: job => !isWorkflowGate(job) && (job.ownerSessionId === sessionId
+    const visible = (job: JobSummary) => !isWorkflowGate(job) && (job.ownerSessionId === sessionId
       && (job.anchorEntryId === null || branch.has(job.anchorEntryId)) || !!job.creator
-      && [job.creator.runId, ...job.creator.ancestors].some(runId => roots.has(runId)))};
+      && [job.creator.runId, ...job.creator.ancestors].some(runId => roots.has(runId)));
+    const select = matches && ((job: JobSummary) => visible(job) && matches(job));
+    return {visible, jobs: () => {
+      const handle = this.handle;
+      const jobs = handle?.mode === 'active' ? [...handle.manager.sessionJobs(sessionId, select),
+        ...(roots.size ? handle.manager.createdBy([...roots], select) : [])]
+        : [...(restricted ? this.control().activeIds(sessionId).map(id => this.control().peek(id)) : this.sessionJobs(sessionId)),
+          ...(roots.size ? this.createdBy([...roots]) : [])];
+      // A process owner retained across reload can still have the unfiltered query implementation.
+      return select ? jobs.filter(select) : jobs;
+    }};
   }
   list(workspace: Workspace, query: Omit<ListQuery, 'sessionId'>, ctx: ExtensionContext) {
     return listJobs(this.control(), workspace, {...query, sessionId: ctx.sessionManager.getSessionId()},
       query.scope === 'session' ? this.sessionScope(ctx) : undefined);
   }
-  /** Browsing updates owned metadata in memory; timer ticks never reread every history file. */
-  browseRows(rows: ListRow[], query: Pick<ListQuery, 'scope' | 'state'>, ctx: ExtensionContext): ListRow[] {
+  /** Storage is a browser snapshot; only manager changes merge new owned records. */
+  browseRows(rows: { job: JobSummary; live: boolean }[], scope: ListScope, ctx: ExtensionContext): ListRow[] {
     const current = this.sessionScope(ctx);
+    const control = this.control();
     const loaded = rows.flatMap(row => {
       if (!row.live) return [row];
-      try { return [{ ...row, job: this.control().peek(row.job.id) }]; }
+      if (scope === 'session') return []; // SessionScope supplies every visible owned job, including this one.
+      try { return [{ ...row, job: control.peek(row.job.id) }]; }
       catch (error) {
-        // A settled job can be cleared by another command while this browser is open.
-        // Owners survive reload, so match the public error code across module instances.
-        if (error instanceof Error && 'code' in error && error.code === 'NOT_FOUND') return [];
+        // Another caller can clear a settled job while the browser is open.
+        if (error instanceof Error && 'code' in error && (error.code === 'NOT_FOUND' || error.code === 'HISTORY_READ_ONLY')) return [];
         throw error;
       }
     });
-    if (query.scope === 'workspace') for (const job of current.jobs()) loaded.push({ job, live: true, unsettled: false });
-    return selectJobRows(loaded, { ...query, sessionId: ctx.sessionManager.getSessionId() }, current);
+    if (scope === 'workspace') for (const job of current.jobs()) loaded.push({ job, live: true });
+    return selectJobRows(loaded, { scope, state: 'all', sessionId: ctx.sessionManager.getSessionId() }, current);
   }
   get executionAvailable(): boolean { return this.runtime().mode === 'active'; }
   bind(): void {
@@ -173,7 +188,7 @@ export class JobsModule implements Waitable {
   }
   detach(): void {
     this.unsubscribe?.(); this.unsubscribe = undefined;
-    this.ticker.stop();
+    this.ticker.stop(); this.activityJobs = [];
     const current = this.binding.current;
     if (current) {
       for (const id of this.queued) this.notifications.cancel(current.sessionId, `job:${id}`);
@@ -210,21 +225,22 @@ export class JobsModule implements Waitable {
   private visible(job: JobSummary): boolean {
     const current = this.binding.current!;
     // A job started on another branch reports only after the user returns to that branch.
-    return !isWorkflowGate(job) && job.ownerSessionId === current.sessionId && (job.anchorEntryId === null || current.ctx.sessionManager.getBranch().some(entry => entry.id === job.anchorEntryId));
+    return !isWorkflowGate(job) && job.ownerSessionId === current.sessionId && (job.anchorEntryId === null || branchIds(current.ctx.sessionManager).has(job.anchorEntryId));
   }
-  /** Timer ticks project owned metadata only; notifications stay on the manager change path. */
-  private publishActivities(): void {
+  /** Reuse the scoped candidates on the clock; reading elapsed time does not rediscover ownership. */
+  private publishActivities(tick = false): void {
     const handle = this.handle!;
-    const scope = this.sessionScope(this.binding.current!.ctx, handle.mode === 'restricted' && handle.control.version < 3);
-    const jobs = [...new Map(scope.jobs().filter(scope.visible).map(job => [job.id, job])).values()];
+    const cleanupAttention = (job: JobSummary) => job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed';
+    const failed = (job: JobSummary) => (job.state === 'failed' || job.state === 'timed_out') && !job.notified;
+    if (!tick) {
+      const scope = this.sessionScope(this.binding.current!.ctx, handle.mode === 'restricted' && handle.control.version < 3,
+        job => isActive(job) || cleanupAttention(job) || failed(job));
+      this.activityJobs = [...new Map(scope.jobs().map(job => [job.id, job])).values()];
+    }
+    const jobs = tick ? this.activityJobs.map(job => isActive(job) ? this.control().peek(job.id) : job) : this.activityJobs;
     const activeIds = jobs.filter(isActive).map(job => job.id);
-    this.status.setActivities('jobs', activeIds, jobs.flatMap(job => {
-      const cleanup = job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed';
-      const failed = (job.state === 'failed' || job.state === 'timed_out') && !job.notified;
-      if (!isActive(job) && !cleanup && !failed) return [];
-      return [{ id: job.id, text: displayName(job), suffix: jobStatus(job), compactSuffixes: jobCompactStatus(job),
-        priority: cleanup ? 100 : failed ? 80 : job.state === 'stopping' ? 75 : 20 }];
-    }));
+    this.status.setActivities('jobs', activeIds, jobs.map(job => ({ id: job.id, text: displayName(job), suffix: jobStatus(job), compactSuffixes: jobCompactStatus(job),
+      priority: cleanupAttention(job) ? 100 : failed(job) ? 80 : job.state === 'stopping' ? 75 : 20 })));
     this.ticker.update(activeIds.length > 0);
   }
   private sendQuiet(requestId: string, { text, view }: JobNotice): void {

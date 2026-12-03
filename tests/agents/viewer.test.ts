@@ -26,7 +26,7 @@ async function setup() {
   // Keep UI lifecycle tests independent of the parent's automatic notification wakeups;
   // the child still uses the real SDK, resource loader and suite tools.
   const manager = new AgentManager(run => executeAgent(run, pi => childSuite(pi, run, manager), manager.changed,
-    (kind, details) => manager.event(kind, run, details)), async () => []);
+    (kind, details) => manager.event(kind, run, details), () => manager.outputChanged(run.record.runId)), async () => []);
   const config = loadConfig(root, root);
   return {...h, root, ctx, manager, config, async cleanup() { await manager.shutdown(); await h.dispose(); rmSync(root, {recursive: true, force: true}); }};
 }
@@ -161,8 +161,11 @@ test('viewer refreshes every streaming identity in child cwd and refuses late in
     let resumed: Awaited<ReturnType<AgentManager['send']>>;
     const steps = [async (view: DetailsView) => {
       view.handleInput('o');
-      run.liveResults!.set('call1', result('call1', 'changed middle')); h.manager.changed(); assert.match(text(view), /changed middle/);
-      run.streamingEntry = assistant('changed assistant'); h.manager.changed(); assert.match(text(view), /changed assistant/);
+      let lifecycle = 0;
+      const off = h.manager.subscribe(() => { lifecycle++; });
+      run.liveResults!.set('call1', result('call1', 'changed middle')); h.manager.outputChanged(run.record.runId); assert.match(text(view), /changed middle/);
+      run.streamingEntry = assistant('changed assistant'); h.manager.outputChanged(run.record.runId); assert.match(text(view), /changed assistant/);
+      off(); assert.equal(lifecycle, 0, 'partial output redraws the reader without waking lifecycle subscribers');
       assert.match(text(view), /unchanged last/); view.handleInput('m');
       gate.resolve(); await run.done.promise;
       resumed = await h.manager.send(run.record.id, 'separate resume', {ctx: h.ctx}, h.config); await resumedEntered.promise;

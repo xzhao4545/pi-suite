@@ -39,7 +39,7 @@ Any other key leaves the Dock and goes to the editor. ← is not intercepted whe
 
 ## Browsers and reading views
 
-`/tasks`, `/jobs` and `/subagents` share one browser layout: a list, a detail pane (beside the list on wide terminals, below it on narrow ones), a status line, and fixed navigation and action rows at the bottom.
+`/tasks`, `/jobs` and `/subagents` share one browser layout: a list, a detail pane (beside the list on wide terminals, below it on narrow ones), a status line, and fixed navigation and action rows at the bottom. Filtering searches all records in the current scope and state, including those outside the visible window.
 
 | Key | Action |
 | --- | --- |

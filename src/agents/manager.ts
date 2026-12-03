@@ -6,6 +6,7 @@ import type { SuiteConfig } from '../runtime/config.ts';
 import type { StopOutcome } from '../runtime/tools.ts';
 import { requireGeneration } from '../tasks/types.ts';
 import { ToolError } from '../runtime/errors.ts';
+import { branchIds } from '../runtime/branch.ts';
 import { resolveType } from './catalog.ts';
 import { parentModelRuntime, resolveSettings } from './models.ts';
 import { hydrate, transcript } from './records.ts';
@@ -29,6 +30,7 @@ export class AgentManager {
   private limits = { background: 10, foreground: 0 };
   private closing = false;
   private listeners = new Set<() => void>();
+  private outputListeners = new Set<(runId: string) => void>();
   private eventListeners = new Set<(kind: AgentEventKind, run: Execution, details: Record<string, unknown>) => void>();
   private closedRuns = new Set<string>();
   private stops = new Map<string, Promise<StopOutcome>>();
@@ -54,6 +56,11 @@ export class AgentManager {
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   changed = (): void => { for (const listener of [...this.listeners]) listener(); };
+  /** Partial output changes readers, not persistence, notifications or wait conditions. */
+  subscribeOutput(listener: (runId: string) => void): () => void {
+    this.outputListeners.add(listener); return () => this.outputListeners.delete(listener);
+  }
+  outputChanged(runId: string): void { for (const listener of this.outputListeners) listener(runId); }
   subscribeEvents(listener: (kind: AgentEventKind, run: Execution, details: Record<string, unknown>) => void): () => void {
     this.eventListeners.add(listener); return () => this.eventListeners.delete(listener);
   }
@@ -105,7 +112,10 @@ export class AgentManager {
     if (changed) this.changed();
   }
   records(): AgentRecord[] {
-    return [...this.histories.values()].map(history => history.record).concat([...this.runs.values()].map(run => this.view(run)));
+    const records: AgentRecord[] = [];
+    for (const {record} of this.histories.values()) records.push(record);
+    for (const run of this.runs.values()) records.push(this.view(run));
+    return records;
   }
   view(run: Execution): AgentRecord {
     const state = !run.settled && !active(run.record.state) ? run.controller.signal.aborted ? 'stopping' : 'running' : run.record.state;
@@ -113,11 +123,18 @@ export class AgentManager {
       ? Math.round(performance.now() - run.startedMonotonic) : run.record.elapsedMs };
   }
   get(id: string, runId?: string): { record: AgentRecord; run?: Execution } {
-    const records = this.records().filter(record => record.id === id && (!runId || record.runId === runId))
-      .sort(compareRunRecency);
-    const record = records[0];
-    if (!record) throw new ToolError('NOT_FOUND', `No agent ${id}${runId ? ` run ${runId}` : ''}; discover with agent_list({"scope":"workspace","state":"all"})`, id);
-    return { record, run: this.runs.get(record.runId) };
+    const run = runId === undefined ? undefined : this.runs.get(runId);
+    let record = run?.record ?? (runId === undefined ? undefined : this.histories.get(runId)?.record);
+    if (runId === undefined) {
+      const consider = (candidate: AgentRecord) => {
+        if (candidate.id === id && (!record || compareRunRecency(candidate, record) < 0)) record = candidate;
+      };
+      for (const history of this.histories.values()) consider(history.record);
+      for (const item of this.runs.values()) consider(item.record);
+    }
+    if (!record || record.id !== id) throw new ToolError('NOT_FOUND', `No agent ${id}${runId ? ` run ${runId}` : ''}; discover with agent_list({"scope":"workspace","state":"all"})`, id);
+    const execution = run ?? this.runs.get(record.runId);
+    return { record: execution ? this.view(execution) : record, run: execution };
   }
   isStopping(id: string): boolean {
     // A stop may still own job cleanup after the run itself has settled.
@@ -131,7 +148,7 @@ export class AgentManager {
   questionVisible(record: AgentRecord, scope: ParentScope): boolean {
     return this.visible(record, scope) || !scope.run && record.workflowId !== undefined
       && record.parentAgentId === undefined && record.ownerSessionId === scope.ctx.sessionManager.getSessionId()
-      && (record.anchorEntryId === null || scope.ctx.sessionManager.getBranch().some(entry => entry.id === record.anchorEntryId));
+      && (record.anchorEntryId === null || branchIds(scope.ctx.sessionManager).has(record.anchorEntryId));
   }
   async start(request: StartAgent, scope: ParentScope, config: SuiteConfig, previous?: AgentRecord,
     options: StartOptions = {}, continuation?: Execution): Promise<Execution> {

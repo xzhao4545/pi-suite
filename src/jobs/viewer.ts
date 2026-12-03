@@ -4,18 +4,19 @@ import type { Dock } from '../ui/dock.ts';
 import { showDetails } from '../ui/details.ts';
 import { TerminalView, type TerminalExit, type TerminalKeys } from '../ui/terminal.ts';
 import { ToolError } from '../runtime/errors.ts';
-import { isActive } from './state.ts';
+import { bucket, isActive } from './state.ts';
+import { newestFirst } from '../runtime/tools.ts';
 import { JOB_SCREEN, type JobScreenDetails } from './render.ts';
 import { resolveWorkspace } from './workspace.ts';
-import { JobsModule, displayName, summaryLine, jobLabel } from './index.ts';
-import { jobViewerDetails, type ListScope } from './query.ts';
+import { JobsModule, displayName, summaryLine } from './index.ts';
+import { jobViewerDetails, type ListRow, type ListScope } from './query.ts';
 import type { JobSummary } from './types.ts';
 import { browse, browseState, compareActivity } from '../ui/browser.ts';
 import { openReading } from '../ui/reading.ts';
 import { ViewerNavigation } from '../ui/viewer/navigation.ts';
 import { TerminalScreen } from './terminal/screen.ts';
 import { JobView } from './viewer/component.ts';
-import { jobRow } from './viewer/metadata.ts';
+import { jobRow, timedJob } from './viewer/metadata.ts';
 
 export interface ViewerDeps { jobs: JobsModule; dock: Dock; notifications: Notifications; keys: () => TerminalKeys }
 
@@ -66,41 +67,45 @@ async function pickJob(pi: ExtensionAPI, ctx: ExtensionCommandContext, deps: Vie
   const workspace = await resolveWorkspace(ctx.cwd);
   const viewState = browseState(), navigation = new ViewerNavigation();
   while (!navigation.closed) {
-    const { rows, errors } = await deps.jobs.list(workspace, { state: 'all', scope, limit: Number.MAX_SAFE_INTEGER }, ctx);
+    const control = deps.jobs.control();
+    const { jobs, errors } = await control.list(workspace);
     for (const error of errors) ctx.ui.notify(`history error: ${error}`, 'warning');
-    const current = () => deps.jobs.browseRows(rows, { state, scope }, ctx).sort((a, b) => compareActivity(a.job, b.job, isActive));
-    let changed = false;
-    // Native row layout runs once per visible row; index the current item snapshot instead
-    // of sorting/scanning the complete history again for each rendered name or suffix.
-    let displayed = new Map<string, JobSummary>();
+    let changed = false, ticking = false, total = 0, finished = 0;
+    let displayed = new Map<string, ListRow>(), measuredAt = 0;
+    const liveView = ({job, live}: ListRow) => live ? timedJob(job, measuredAt) : job;
     const choice = await browse(ctx, deps.dock, { title: 'Jobs', state: viewState, navigation,
-      layout: {truncatePrimary: context => {
-        const job = displayed.get(context.item.value)!;
-        return jobRow(job, context.maxWidth, context.theme);
-      }},
+      layout: {truncatePrimary: context => jobRow(liveView(displayed.get(context.item.value)!), context.maxWidth, context.theme)},
       controls: [
         {key: 'w', label: 'Scope', selected: () => scope, items: () => [{value: 'session', label: 'This session'}, {value: 'workspace', label: 'Workspace'}],
           select: (value, done) => {scope = value as ListScope; changed = true; done();}},
         {key: 's', label: 'State', selected: () => state, items: () => STATES.map(value => ({value, label: value[0].toUpperCase() + value.slice(1),
-          description: String(deps.jobs.browseRows(rows, {state: value, scope}, ctx).length)})),
+          description: String(value === 'all' ? total : finished)})),
           select: value => {state = value as BrowseJobState;}},
       ],
-      total: () => deps.jobs.browseRows(rows, {state: 'all', scope}, ctx).length,
-      selection: item => ({name: displayName(displayed.get(item.value)!)}),
-      subscribe: refresh => deps.jobs.control().subscribe(refresh), ticking: () => current().some(row => isActive(row.job)),
+      total: () => total, selection: item => ({name: displayName(displayed.get(item.value)!.job)}),
+      subscribe: refresh => control.subscribe(refresh), ticking: () => ticking,
       items: () => {
-        const items = current(); displayed = new Map(items.map(({job}) => [job.id, job]));
-        return items.map(({ job, live }) => ({ value: job.id, status: job.state,
-        label: displayName(job), display: jobLabel(job),
-        search: `${job.id} ${displayName(job)} ${job.state} ${job.command} ${job.cwd}`,
-        details: () => jobViewerDetails(job, live),
-        }));
+        const rows = deps.jobs.browseRows(jobs, scope, ctx);
+        measuredAt = performance.now();
+        total = rows.length;
+        const settled = rows.filter(({job, live}) => bucket(job, live) === 'finished');
+        finished = settled.length;
+        const items = (state === 'finished' ? settled : rows)
+          .sort((a, b) => compareActivity(a.job, b.job, isActive) || newestFirst(a.job, b.job));
+        ticking = items.some(({job, live}) => live && isActive(job));
+        displayed = new Map(items.map(row => [row.job.id, row]));
+        return items.map(row => {
+          const {job} = row, label = displayName(job);
+          return { value: job.id, label,
+            search: `${job.id} ${label} ${job.state} ${job.command} ${job.cwd}`,
+            details: () => jobViewerDetails(liveView(row), row.live) };
+        });
       },
     });
     if (navigation.closed) return;
     if (changed) continue;
     if (choice === undefined) return;
-    const job = current().find(row => row.job.id === choice)?.job;
+    const job = displayed.get(choice)?.job;
     if (job) await jobActions(pi, ctx, deps, job.id, false, job.cwd, navigation);
   }
 }

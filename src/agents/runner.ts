@@ -12,7 +12,7 @@ import { parentModelRuntime } from './models.ts';
 import { ModelRequestError } from './retry.ts';
 
 export async function executeAgent(run: Execution, factory: ExtensionFactory, changed: () => void,
-  emitEvent: (kind: AgentEventKind, details?: Record<string, unknown>) => void): Promise<void> {
+  emitEvent: (kind: AgentEventKind, details?: Record<string, unknown>) => void, outputChanged = changed): Promise<void> {
   const { record, parent } = run, agentDir = getAgentDir();
   // Queued runs can survive reload. Check the registry captured at launch before loading resources.
   const modelRuntime = parentModelRuntime(parent.ctx);
@@ -90,8 +90,11 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
       run.options.onCompaction?.(info); emitEvent('compacted', info);
     }
     record.lastUpdateAt = new Date().toISOString();
-    record.sessionFile = manager.getSessionFile();
-    changed();
+    const sessionFile = manager.getSessionFile(), fileChanged = record.sessionFile !== sessionFile;
+    record.sessionFile = sessionFile;
+    // A new durable reference belongs on the lifecycle path even if first seen in a delta.
+    if (!fileChanged && (event.type === 'message_update' || event.type === 'tool_execution_update')) outputChanged();
+    else changed();
   });
   const abort = () => { void session.abort(); };
   run.controller.signal.addEventListener('abort', abort, { once: true });

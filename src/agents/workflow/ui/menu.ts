@@ -108,7 +108,7 @@ export async function showWorkflows(ctx: ExtensionContext, deps: Deps, page: Wor
         items: () => [{value: 'runs', label: 'Runs'}, {value: 'saved', label: 'Saved'}],
         select: (value, done) => { const previous = states[Number(saved)]; saved = value === 'saved'; page.saved = saved;
           states[Number(saved)].focus = previous.focus; changed = true; done(); } }],
-      subscribe: refresh => deps.workflows.subscribe(refresh), ticking: () => !saved && deps.workflows.list().some(workflowActive),
+      subscribe: refresh => deps.workflows.subscribe(refresh), refreshOnTick: true, ticking: () => !saved && deps.workflows.list().some(workflowActive),
       items: () => saved ? names.map(name => ({value: name, label: name, details: () => {
         const source = sources.get(name)!;
         return {rows: [source.ok ? source.script : [part(source.message, 'error')]]};

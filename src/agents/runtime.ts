@@ -24,7 +24,7 @@ export function agentRuntime(): OwnerHandle<AgentManager> {
       execution ??= (async () => [await import('./runner.ts'), await import('./child.ts')] as const)();
       const [{ executeAgent }, { childSuite }] = await execution;
       return executeAgent(run, pi => childSuite(pi, run, manager), manager.changed,
-        (kind, details) => manager.event(kind, run, details));
+        (kind, details) => manager.event(kind, run, details), () => manager.outputChanged(run.record.runId));
     }, async ids => {
       if (runtime.mode !== 'active') throw new Error(`Cannot stop agent jobs: ${runtime.reason}`);
       return (await runtime.manager.stopCreatedBy(ids)).map(({ job }) => ({ id: job.id, state: job.state, cleanup: job.cleanup.state }));

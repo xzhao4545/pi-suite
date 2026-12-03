@@ -30,7 +30,7 @@ export class ActionBar {
   }
   /** One confirmation wording for every destructive key keeps the prompt in the UI's language. */
   hint(theme?: Theme): string | undefined {
-    this.available();
+    if (this.armed) this.available();
     return this.armed && confirmation(keyLabel(this.armed.key), this.armed.label.toLowerCase(), theme);
   }
   render(theme?: Theme, exclude: readonly KeyId[] = []): string {

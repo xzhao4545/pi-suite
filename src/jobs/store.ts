@@ -43,9 +43,12 @@ export class JobStore {
       }
     }
   }
-  directory(job: Pick<JobSummary, 'id' | 'workspace'>): string {
+  private jobDirectory(job: Pick<JobSummary, 'id' | 'workspace'>): string {
     if (!JOB_ID.test(job.id) || !HASH.test(job.workspace.hash)) throw new ToolError('UNSAFE_PATH', 'Invalid internal job identity');
-    const dir = join(this.root, job.workspace.hash, job.id);
+    return join(this.root, job.workspace.hash, job.id);
+  }
+  directory(job: Pick<JobSummary, 'id' | 'workspace'>): string {
+    const dir = this.jobDirectory(job);
     this.secure(dir);
     return dir;
   }
@@ -145,14 +148,19 @@ export class JobStore {
     let ids: string[];
     try { ids = await readdir(root); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(String(error)); return { jobs, errors }; }
-    for (const id of ids) {
-      try { jobs.push(await this.load(workspace, id)); }
-      catch (error) { errors.push(`${id}: ${String(error)}`.slice(0, 512)); }
+    // Bound IO fan-out without changing the order of history or per-record diagnostics.
+    const batchSize = 16;
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      const batch = await Promise.all(ids.slice(offset, offset + batchSize).map(async id => {
+        try { return await this.load(workspace, id); }
+        catch (error) { return `${id}: ${String(error)}`.slice(0, 512); }
+      }));
+      for (const result of batch) typeof result === 'string' ? errors.push(result) : jobs.push(result);
     }
     return { jobs, errors };
   }
   async load(workspace: Workspace, id: string): Promise<JobSummary> {
-    const path = join(this.directory({ id, workspace }), 'job.json'); this.secure(path);
+    const path = join(this.jobDirectory({ id, workspace }), 'job.json'); this.secure(path);
     const job = JSON.parse(await readFile(path, 'utf8')) as JobSummary;
     if (job?.schemaVersion !== 1 || job.id !== id || job.workspace?.hash !== workspace.hash || job.workspace.key !== workspace.key ||
       !STATES.includes(job.state) || !['pipe', 'pty'].includes(job.mode) || typeof job.command !== 'string' ||

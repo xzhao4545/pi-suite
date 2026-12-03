@@ -21,22 +21,29 @@ test('browser searches full data, preserves identity and readers across resize/r
   const tui = terminal(30, 120), state = browseState();
   let items = Array.from({length: 35}, (_, i) => ({value: `run:${i}`, label: 'Same name', search: `command-${i}`,
     details: () => `Run ${i}\n` + 'Long details\n'.repeat(40)}));
-  let selected: string | undefined, released = 0;
-  const options = {title: 'Records', state, items: () => items,
-    subscribe: () => () => {released++;}};
+  let selected: string | undefined, released = 0, reads = 0, refresh!: () => void;
+  const options = {title: 'Records', state, items: () => { reads++; return items; },
+    subscribe: (listener: () => void) => { refresh = listener; return () => { released++; }; }};
   const view = new BrowserView(tui, options, value => {selected = value;});
   view.handleInput('command-34'); assert.equal(state.query, '', 'plain text is not an implicit filter');
   view.handleInput('/'); view.handleInput('command-34'); view.handleInput('\r');
   assert.equal(view.getSelectedItem()?.value, 'run:34');
   for (const width of [40, 60, 120]) assert.ok(view.render(width).every(line => visibleWidth(line) <= width));
+  assert.equal(reads, 1, 'filtering, navigation and resize reuse the same source snapshot');
   view.handleInput('\t'); view.handleInput('\x1b[6~');
   const reader = state.readers.get('run:34')!; assert.ok(reader.offset > 0);
   view.handleInput('\x1b'); view.handleInput('\r'); assert.equal(selected, 'run:34'); view.dispose();
   const next = new BrowserView(tui, options, () => {}); next.render(120);
   assert.strictEqual(state.readers.get('run:34'), reader); assert.equal(next.getSelectedItem()?.value, 'run:34');
   next.handleInput('\x1b'); assert.equal(state.query, '');
+  next.handleInput('\x1b[A');
+  assert.equal(next.getSelectedItem()?.value, 'run:34', 'native navigation wraps outside the visible window');
+  assert.match(next.render(120).join('\n'), /→ Same name/);
+  next.handleInput('\x1b[B');
   for (let i = 0; i < 5; i++) next.handleInput('\x1b[B');
-  const before = next.getSelectedItem()!.value; items = items.filter(item => item.value !== before); next.render(120);
+  const before = next.getSelectedItem()!.value;
+  items = items.filter(item => item.value !== before); refresh(); next.render(120);
+  assert.equal(reads, 3, 'one manager invalidation loads one new snapshot');
   assert.equal(next.getSelectedItem()?.value, `run:${Number(before.slice(4)) + 1}`);
   next.handleInput('/'); next.handleInput('missing'); assert.match(next.render(120).join('\n'), /No matches · press Esc to clear filter/);
   next.handleInput('\t'); next.handleInput('\t'); assert.equal(state.focus, 'list', 'empty results cannot focus an unavailable detail');

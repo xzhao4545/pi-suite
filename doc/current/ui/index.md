@@ -138,7 +138,7 @@ clamp(floor(H/2) − 1 − 3 − F, 0, ui.maxRows)
 
 ### 计时刷新与格式
 
-Agents 与 Jobs 各用一个 `PresentationTicker`：存在活动对象且该分区不是 hidden 时，每秒用内存中的 Manager 快照重新发布 Dock 行。刷新不读历史文件或日志，不追加会话记录，不投递通知；分区隐藏、解绑或没有活动对象时停止。运行指标的其余更新来自 Manager 订阅。
+Agents 与 Jobs 各用一个 `PresentationTicker`：存在活动对象且该分区不是 hidden 时，每秒刷新已有活动快照的时长，不重新扫描历史或计算归属。刷新不读历史文件或日志，不追加会话记录，不投递通知；分区隐藏、解绑或没有活动对象时停止。运行指标的其余更新来自 Manager 订阅。
 
 `format.ts` 的格式都向下取整，计时器不会提前进位：
 
@@ -261,7 +261,8 @@ ActionBar（`actions.ts`）由 DetailsView、BrowserView 与 TerminalView 共用
 - 页面可通过 `selection` 提供状态行的名称与 ID，通过 `total` 提供领域筛选前的总数，通过 `scope` 提供固定范围标签（如 Run subtree）。
 - 选中身份为 `BrowseItem.value`，重名、状态变化和显示截断都不改变它；每条记录保存独立的阅读与搜索位置。每页有自己的 `BrowseState`，往返时保留查询、选中对象和焦点。
 - SelectList 的 `layout`/`truncatePrimary` 用于保留记录的状态与时长、类型的启用状态、模型名与 thinking；完整数据不被截断。
-- 订阅事件在 40 ms 内合并为一次渲染；页面提供 `ticking` 时每秒重绘以更新时长。`dispose` 释放订阅、计时器和各记录的 reader。
+- BrowserView 只在数据失效时读取来源快照；输入查询复用这份快照并对完整数据匹配。原生 SelectList 在全量匹配结果上处理选择、翻页和首尾环绕；固定列宽的列表只传可见窗口给原生绘制，避免每帧对全部匹配项测宽。
+- 订阅事件在 40 ms 内合并渲染请求；执行状态变化在下一次绘制或按键时可见。Jobs 和 Runs 的计时重绘只更新可见行及选中详情的时长，不重新取行或过滤。未改变的详情正文复用原生换行缓存。`dispose` 释放订阅、计时器和各记录的 reader。
 - 浏览期间 Dock 让位。
 - 各页的按键与范围见 [子代理操作](../agents/operations.md)、[job 列表](../jobs/index.md#jobs-列表) 和 [任务操作](../tasks/operations.md)。
 

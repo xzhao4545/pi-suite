@@ -63,10 +63,9 @@ export class AgentsModule implements Waitable {
   readonly stale?: string;
   private warned = false;
   private unsubscribe?: () => void;
-  private readonly ticker = new PresentationTicker(() => this.status.detailsVisible('agents'), () => {
-    const scope = this.scope(this.binding.current!.ctx);
-    this.publishActivities(this.manager.records().filter(record => this.manager.visible(record, scope)), scope);
-  });
+  private activityRecords: AgentRecord[] = [];
+  private executingIds: string[] = [];
+  private readonly ticker = new PresentationTicker(() => this.status.detailsVisible('agents'), () => this.publishActivities());
   private queued = new Set<string>();
   private saved = new Map<string, string>();
   constructor(private pi: ExtensionAPI, private binding: SessionBinding, private notifications: Notifications,
@@ -110,12 +109,12 @@ export class AgentsModule implements Waitable {
   }
   detach(): void {
     this.unsubscribe?.(); this.unsubscribe = undefined;
-    this.ticker.stop();
+    this.ticker.stop(); this.activityRecords = []; this.executingIds = [];
     const current = this.binding.current;
     if (current) for (const request of this.queued) this.notifications.cancel(current.sessionId, request);
     this.queued.clear(); this.saved.clear(); this.status.setActivities('agents', []);
   }
-  private rows(records: AgentRecord[], scope: ParentScope): { rows: DockRow[]; aside: DisplayText; ticking: boolean } {
+  private captureActivities(records: AgentRecord[], scope: ParentScope): void {
     // A consumed question is still awaiting its answer. Include workflow questions
     // visible to this parent without exposing unrelated runs or nested descendants.
     const visible = new Map(records.map(record => [record.runId, record]));
@@ -124,12 +123,18 @@ export class AgentsModule implements Waitable {
     }
     // Pick representatives before filtering; an unread older failure may still notify,
     // but must not keep a row after the latest run has superseded it.
-    const latest = Array.from(groupAgentRuns(visible.values()).values(), ([record]) => record);
+    this.activityRecords = Array.from(groupAgentRuns(visible.values()).values(), ([record]) => record).filter(record => {
+      const run = this.manager.runs.get(record.runId);
+      return active(record.state) || ['failed', 'limited'].includes(record.state) && run && !run.consumed;
+    });
+    this.executingIds = records.filter(record => executing(record.state)).map(record => record.id);
+    this.publishActivities();
+  }
+  private publishActivities(): void {
     const counts = new Map<string, number>();
-    const rows = latest.flatMap<DockRow>(record => {
-      const run = this.manager.runs.get(record.runId), question = Boolean(run?.question);
-      const failed = ['failed', 'limited'].includes(record.state) && run && !run.consumed;
-      if (!active(record.state) && !failed) return [];
+    const rows = this.activityRecords.map<DockRow>(snapshot => {
+      const run = this.manager.runs.get(snapshot.runId), question = Boolean(run?.question);
+      const record = run ? this.manager.view(run) : snapshot;
       const state = question ? 'waiting(parent)' : record.state;
       counts.set(state, (counts.get(state) ?? 0) + 1);
       const retry = retrySuffix(run);
@@ -137,28 +142,24 @@ export class AgentsModule implements Waitable {
       const basic: DisplayField[] = [...status, {text: ` · ${elapsedText(record.elapsedMs ?? 0)}`, tone: 'dim'}];
       const tools = `${record.toolUses ?? 0} tools`;
       const model = record.model.slice(record.model.indexOf('/') + 1);
-      return [{ id: `agent:${record.runId}`, text: `${sanitizeText(record.name).replace(/[\r\n\t]/g, ' ')} (${sanitizeText(model)})`,
+      return { id: `agent:${record.runId}`, text: `${sanitizeText(record.name).replace(/[\r\n\t]/g, ' ')} (${sanitizeText(model)})`,
         suffix: [...basic, {text: ` · ↑${countText(record.usage?.tokens.input ?? 0)} ↓${countText(record.usage?.tokens.output ?? 0)} · ${tools}`, tone: 'dim'}],
         compactSuffixes: [[...basic, {text: ` · ${tools}`, tone: 'dim'}], basic, status],
-        priority: question ? 100 : failed ? 80 : record.state === 'stopping' ? 75 : record.state === 'queued' ? 15 : 25 }];
+        priority: question ? 100 : !active(record.state) ? 80 : record.state === 'stopping' ? 75 : record.state === 'queued' ? 15 : 25 };
     });
     const aside: DisplayField[] = ['starting', 'running', 'waiting', 'waiting(parent)', 'stopping', 'queued', 'failed', 'limited']
       .filter(state => counts.has(state)).flatMap((state, index) => [
         ...index ? [{text: ' · ', tone: 'dim' as const}] : [], {text: `${counts.get(state)} ${state}`, state},
       ]);
-    return {rows, aside, ticking: latest.some(record => active(record.state))};
-  }
-  private publishActivities(records: AgentRecord[], scope: ParentScope): void {
-    const {rows, aside, ticking} = this.rows(records, scope);
-    this.status.setActivities('agents', records.filter(record => executing(record.state)).map(record => record.id), rows, aside);
-    this.ticker.update(ticking);
+    this.status.setActivities('agents', this.executingIds, rows, aside);
+    this.ticker.update(this.activityRecords.some(record => active(record.state)));
   }
   private revision(record: AgentRecord): string { return `${record.state}:${record.background}:${record.sessionFile ?? ''}:${record.endedAt ?? ''}:${record.model}:${record.thinking}:${JSON.stringify(record.individual)}`; }
   private refresh(): void {
     const current = this.binding.current;
     if (!current) return;
     const scope = this.scope(current.ctx), records = this.manager.records().filter(record => this.manager.visible(record, scope));
-    this.publishActivities(records, scope);
+    this.captureActivities(records, scope);
     const unread = this.unreadNotices();
     for (const request of this.queued) if (!unread.some(({ item }) => this.request(item) === request)) {
       this.notifications.cancel(current.sessionId, request); this.queued.delete(request);
@@ -193,7 +194,7 @@ export class AgentsModule implements Waitable {
     if (!current) return [];
     const scope = this.scope(current.ctx);
     return [...this.manager.runs.values()].filter(run => run.question && !run.question.seen && this.manager.questionVisible(run.record, scope)
-      || this.manager.visible(run.record, scope) && run.settled && !run.consumed && (run.record.background || run.notifyResult)).map(run => {
+      || run.settled && !run.consumed && (run.record.background || run.notifyResult) && this.manager.visible(run.record, scope)).map(run => {
         const record = this.manager.view(run);
         const question = run.question && !run.question.seen ? questionNotification(run) : undefined;
         const item: Settlement = { id: record.id, runId: record.runId, state: record.state, settled: !active(record.state),

@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
-import { Container, Input, Key, ScrollView as NativeScrollView, matchesKey,
+import { Container, Input, Key, Text, ScrollView as NativeScrollView, matchesKey,
   type Component } from '@earendil-works/pi-tui';
 import { readingWindow } from './reading.ts';
 
@@ -72,6 +72,10 @@ export class ScrollView extends NativeScrollView {
   }
   get position(): string { return `${this.lines.length ? this.offset + 1 : 0}/${this.lines.length}`; }
   get atBottom(): boolean { return this.offset >= Math.max(0, this.lines.length - this.viewportHeight); }
+  setText(text: string): void {
+    if (this.content instanceof Text) this.content.setText(text);
+    else this.setContent(new Text(text, 0, 0));
+  }
   setContent(content: Component): void {
     if (this.content === content) return;
     this.content = content; this.document.clear(); this.document.addChild(content);

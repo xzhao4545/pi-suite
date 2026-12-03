@@ -1,10 +1,10 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { getAgentDir, SettingsManager, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { SuiteConfig } from '../runtime/config.ts';
 import { ToolError } from '../runtime/errors.ts';
 import { agentTypes } from './catalog.ts';
-import { AGENT_ENTRY, decodeAgentRecord, readAgentSession } from './records.ts';
+import { AGENT_ENTRY, decodeAgentRecord, parseAgentSession } from './records.ts';
 import { active, recordWorkspace, type AgentRecord, type ParentScope } from './types.ts';
 import { resourcePath } from './resources/paths.ts';
 import { WORKFLOW_ENTRY_TYPE, decodeWorkflowEntry } from './workflow/entry.ts';
@@ -70,7 +70,7 @@ export class AgentHistory {
           file = {stamp, records: data.children.map(record => ({record, updatedAt: stats.mtimeMs})),
             sessions: data.children.flatMap(record => record.sessionFile ? [{path: record.sessionFile, cwd: recordWorkspace(record)}] : []), workflows: []};
         } else {
-          const manager = readAgentSession(path);
+          const manager = parseAgentSession(await readFile(path, 'utf8'), path);
           file = {...this.entries(manager.getEntries(), path), stamp, leafId: manager.getLeafId()};
           const parent = manager.getHeader()?.parentSession;
           if (parent) file.sessions.push({path: parent});

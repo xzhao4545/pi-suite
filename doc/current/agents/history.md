@@ -32,7 +32,7 @@ workspace 范围的查询会从 Pi 会话文件中找出当前配置工作区（
 ## 读取与合并
 
 1. 每个文件按 mtime 和 size 判断是否需要重新解析。缓存按文件保存，不绑定某个工作区；每次查询时再按当前工作区筛选记录和引用。本次扫描未访问到的文件从缓存中移除。
-2. 主会话通过 `sessionManager.getEntries()` 读取。磁盘会话文件由 `records.ts` 的 `readAgentSession` 读取：先用 Pi 的 `parseSessionEntries` 解析，再用 `SessionManager.inMemory` 完成版本迁移和树构建。查询不走 SDK 打开磁盘文件时的修复路径，不修改原始 JSONL。显式恢复执行时仍使用 SDK 的正常会话路径。
+2. 主会话通过 `sessionManager.getEntries()` 读取。发现历史时异步读取磁盘会话文件，再由 `records.ts` 的 `parseAgentSession` 调用 Pi 的 `parseSessionEntries` 解析，并用 `SessionManager.inMemory` 完成版本迁移和树构建。查询不走 SDK 打开磁盘文件时的修复路径，不修改原始 JSONL。显式恢复执行时仍使用 SDK 的正常会话路径。
 3. 同一 runId 的多条记录按 custom entry 的 timestamp 合并，较新的字段覆盖较旧的：
    - workflow 快照不含 result 正文，合并时保留已有的 result。
    - 较新的记录是活动状态、较旧的已结束时，保留结束时的 state、endedAt、endLeafId 和 error，避免启动时的引用把终态改回活动状态。

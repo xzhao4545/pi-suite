@@ -2,7 +2,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { browse, browseState, compareActivity, type BrowsePage, type BrowseState } from '../../ui/browser.ts';
 import { showDetails } from '../../ui/details.ts';
 import { isActive as jobActive } from '../../jobs/state.ts';
-import { displayText, type DisplayField } from '../../ui/browser-chrome.ts';
+import type { DisplayField } from '../../ui/browser-chrome.ts';
 import { elapsedText } from '../../ui/format.ts';
 import { executionRow } from '../../ui/dock/line.ts';
 import { sanitizeText } from '../../runtime/text.ts';
@@ -39,7 +39,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
   async function openList(browser: BrowseState, history?: string): Promise<void> {
     const scope = agents.scope(ctx);
     const records = () => agents.manager.records().filter(record => state.workspace
-      ? recordWorkspace(record) === (scope.run?.configCwd ?? ctx.cwd) && (scope.run || record.workflowId === undefined)
+      ? recordWorkspace(record) === (scope.run?.configCwd ?? ctx.cwd) && (!!scope.run || record.workflowId === undefined)
       : agents.manager.visible(record, scope));
     const readonly = (record: AgentRecord) => {
       const run = agents.manager.runs.get(record.runId);
@@ -56,20 +56,33 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
     for (; !exit.closed;) {
       if (state.workspace && !discovered) { await agents.manager.discover(scope, config()); discovered = true; }
       let action = 'transcript', changed = false;
-      let displayed = new Map<string, AgentRecord[]>(), latest: AgentRecord[] = [];
+      let displayed = new Map<string, AgentRecord[]>(), counts = {all: 0, queued: 0, finished: 0}, ticking = false;
+      const liveView = (record: AgentRecord) => {
+        const run = active(record.state) ? agents.manager.runs.get(record.runId) : undefined;
+        return run ? agents.manager.view(run) : record;
+      };
+      let liveRows = new Set<string>();
       const selected = await browse(ctx, dock, { title: 'Subagents', pages: history ? undefined : navigation,
         page: history ? 'Runs' : undefined, scope: history, navigation: exit, state: browser,
-        total: () => latest.length, selection: item => { const [record] = displayed.get(item.value)!; return { name: record.name, id: item.value }; },
+        total: () => counts.all, selection: item => { const [record] = displayed.get(item.value)!; return { name: record.name, id: item.value }; },
         controls: history ? undefined : [
           { key: 'w', label: 'Scope', items: () => [{ value: 'session', label: 'This session' }, { value: 'workspace', label: 'Workspace' }],
             selected: () => state.workspace ? 'workspace' : 'session', select: (value, done) => { changed = true; change(state.filter, value === 'workspace', done); } },
           { key: 's', label: 'State', items: () => RUN_FILTERS.map(filter => ({ value: filter,
-            label: `${filter[0].toUpperCase()}${filter.slice(1)}`, description: String(latest.filter(record => matches(record, filter)).length) })),
+            label: `${filter[0].toUpperCase()}${filter.slice(1)}`, description: String(counts[filter]) })),
             selected: () => state.filter, select: (value, done) => { changed = true; change(value as RunFilter, state.workspace, done); } }],
-        subscribe: refresh => agents.manager.subscribe(refresh), ticking: () => [...displayed.values()].some(([record]) => active(record.state)),
+        subscribe: refresh => {
+          const off = agents.manager.subscribe(refresh);
+          const offOutput = history ? undefined : agents.manager.subscribeOutput?.(runId => {
+            // Partial output affects list order only if another visible active row can move to the top.
+            if (liveRows.size > 1 && liveRows.has(runId) && liveRows.values().next().value !== runId) refresh(true);
+          });
+          return () => { off(); offOutput?.(); };
+        },
+        ticking: () => ticking,
         layout: { truncatePrimary: ({item, maxWidth, theme}) => {
           const [record] = displayed.get(item.value)!;
-          const { full, compact } = suffix(record);
+          const { full, compact } = suffix(liveView(record));
           return executionRow(sanitizeText(name(record)).replace(/[\r\n\t]/g, ' '), full, compact, maxWidth, theme);
         } },
         items: () => {
@@ -77,16 +90,23 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
           const rows = history
             ? records().filter(record => record.id === history).sort(compareRunRecency).map<[string, AgentRecord[]]>(record => [record.runId, [record]])
             : [...groupAgentRuns(records())];
-          latest = rows.map(([, [record]]) => record);
+          counts = {all: rows.length, queued: 0, finished: 0};
+          for (const [, [record]] of rows) {
+            if (record.state === 'queued') counts.queued++;
+            else if (!active(record.state)) counts.finished++;
+          }
+          liveRows = new Set();
           displayed = new Map(history ? rows : rows.filter(([, [record]]) => matches(record, state.filter))
             .sort(([, [a]], [, [b]]) => compareActivity(a, b, record => active(record.state))));
-          return Array.from(displayed, ([value, runs]) => {
+          const items = Array.from(displayed, ([value, runs]) => {
             const [record] = runs;
-            const display: DisplayField[] = [{text: name(record)}, {text: ' · ', tone: 'muted'}, ...suffix(record).full];
-            return { value, status: status(record), label: displayText(display), display,
+            if (active(record.state)) liveRows.add(record.runId);
+            return { value, label: name(record),
               search: `${record.id} ${runs.map(run => run.runId).join(' ')} ${record.name} ${record.type} ${record.state} ${record.model} ${record.prompt}`,
-              details: () => agentDetails(record, undefined, readonly(record)) };
+              details: () => agentDetails(liveView(record), undefined, readonly(record)) };
           });
+          ticking = liveRows.size > 0;
+          return items;
         },
         actions: (item, done) => {
           const runs = displayed.get(item.value)!, [record] = runs;
@@ -102,7 +122,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
             { key: 'b', label: 'Background', available: () => !readOnly && agents.manager.canSendToBackground(record.id, record.runId), run: run('background') },
             { label: pending ? 'Cancel queued' : 'Stop subtree', key: 'x', confirm: true, available: controls.canStop, run: run('stop') },
             { label: 'Cleanup jobs', key: 'x', confirm: true,
-              available: () => !readOnly && !active(record.state) && Boolean(jobs?.viewer.jobs.createdBy([record.runId]).some(jobActive)), run: run('stop') },
+              available: () => !readOnly && !active(record.state) && Boolean(jobs?.viewer.jobs.createdBy([record.runId], jobActive).length), run: run('stop') },
           ];
         },
       });

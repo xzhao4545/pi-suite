@@ -296,10 +296,14 @@ export class JobManager {
       [job.creator.runId, ...job.creator.ancestors].some(runId => roots.has(runId)));
   }
   /** Complete creation scope across workspaces and notification owners, without pagination. */
-  createdBy(runIds: string[]): JobSummary[] { return this.createdItems(runIds).map(item => this.view(item)); }
+  createdBy(runIds: string[], matches?: (job: JobSummary) => boolean): JobSummary[] {
+    return this.createdItems(runIds).flatMap(item => !matches || matches(item.job) ? [this.view(item)] : []);
+  }
   /** Session ownership spans working directories; branch visibility belongs to JobsModule. */
-  sessionJobs(sessionId: string): JobSummary[] {
-    return [...this.jobs.values()].filter(item => item.job.ownerSessionId === sessionId).map(item => this.view(item));
+  sessionJobs(sessionId: string, matches?: (job: JobSummary) => boolean): JobSummary[] {
+    const jobs: JobSummary[] = [];
+    for (const item of this.jobs.values()) if (item.job.ownerSessionId === sessionId && (!matches || matches(item.job))) jobs.push(this.view(item));
+    return jobs;
   }
   /** Stop every job created by these agent runs or their descendants, including detached ones. */
   async stopCreatedBy(runIds: string[]): Promise<StopResult[]> {

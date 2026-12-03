@@ -1,5 +1,5 @@
 import type { ExtensionContext, Theme } from '@earendil-works/pi-coding-agent';
-import { fuzzyFilter, type TUI } from '@earendil-works/pi-tui';
+import type { TUI } from '@earendil-works/pi-tui';
 import { BrowserView, browseState } from '../ui/browser.ts';
 import { treePrefix, type Dock } from '../ui/dock.ts';
 import type { SessionBinding } from '../runtime/binding.ts';
@@ -20,6 +20,17 @@ export class TaskBrowserView extends BrowserView {
     let views = new Map<string, TaskView>();
     const browser = browseState();
     super(tui, { title: 'Tasks', state: browser, subscribe, optionalDetails: true,
+      // Fuzzy ranking may separate a child from its parent; draw only uninterrupted branches.
+      decorateMatches: items => {
+        let parent: string | undefined;
+        return items.map(row => {
+          const {id, parentId} = views.get(row.value)!;
+          const prefix = !parentId ? 'root' : parentId === parent ? 'child' : 'indent';
+          if (prefix === 'root') parent = id;
+          else if (prefix === 'indent') parent = undefined;
+          return {...row, label: treePrefix(prefix) + row.label};
+        });
+      },
       total: () => queryTasks(current(), {parentId: groupId, state: 'all'}).length,
       selection: item => ({name: views.get(item.value)!.title, id: views.get(item.value)!.id}),
       layout: { truncatePrimary: ({text, item, maxWidth}) => taskBrowserRow(text, views.get(item.value)!, maxWidth) },
@@ -33,19 +44,10 @@ export class TaskBrowserView extends BrowserView {
         if (groupId && !groups().some(group => group.id === groupId)) groupId = undefined;
         const snapshot = current(); views = new Map(taskViews(snapshot).map(task => [taskReferenceKey(snapshot.generation, task.id), task]));
         const byId = new Map([...views.values()].map(task => [task.id, task]));
-        const rows = queryTasks(snapshot, { parentId: groupId, state }).map(task => ({ value: taskReferenceKey(snapshot.generation, task.id), status: task.status,
-          id: task.id, parentId: task.parentId, label: taskRow(task),
+        return queryTasks(snapshot, { parentId: groupId, state }).map(task => ({ value: taskReferenceKey(snapshot.generation, task.id), status: task.status,
+          label: taskRow(task),
           search: `${task.id} ${task.title} ${task.description ?? ''} ${task.blockedReason ?? ''} ${task.status}`,
           details: () => taskDetailsView(task, byId, 'browser') }));
-        // Fuzzy filtering also ranks matches, so connect only uninterrupted child runs
-        // following their own parent in the same search order used by BrowserView.
-        let parent: string | undefined;
-        for (const row of fuzzyFilter(rows, browser.query, row => row.search)) {
-          if (!row.parentId) { parent = row.id; row.label = treePrefix('root') + row.label; }
-          else if (row.parentId === parent) row.label = treePrefix('child') + row.label;
-          else { parent = undefined; row.label = treePrefix('indent') + row.label; }
-        }
-        return rows;
       } }, done, theme);
   }
 }

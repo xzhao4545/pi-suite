@@ -14,7 +14,8 @@ import { dockWindow } from '../../src/ui/dock/rows.ts';
 import { StatusPublisher } from "../../src/ui/status.ts";
 import { recordStyle, selectedRow, stateTone } from '../../src/ui/browser-chrome.ts';
 import { BrowserView, browseState } from '../../src/ui/browser.ts';
-import { jobLabel, jobStatus } from '../../src/jobs/index.ts';
+import { jobRow } from '../../src/jobs/viewer/metadata.ts';
+import { jobStatus } from '../../src/jobs/index.ts';
 import type { JobSummary } from '../../src/jobs/types.ts';
 import { host } from "../support/host.ts";
 import { agentRuntime } from "../../src/agents/runtime.ts";
@@ -258,9 +259,9 @@ test('structured states preserve name colors, task strike and active selection b
   for (const [state, tone] of Object.entries(roles)) assert.equal(stateTone(state), tone);
   const job = {id: 'job_12345678', name: 'running', command: 'echo name', state: 'running', mode: 'pipe', exitCode: null,
     cleanup: {state: 'pending'}} as JobSummary;
-  const label = recordStyle(jobLabel(job), job.state, theme);
-  assert.ok(label.startsWith('running\x1b[90m · '), 'the name is not a status even when both have identical text');
-  assert.ok(label.includes('\x1b[32mrunning\x1b[39m') && label.includes('\x1b[33mcleanup pending\x1b[39m'));
+  const label = jobRow(job, 120, theme);
+  assert.match(label, /^running +\x1b\[32mrunning\x1b\[39m/, 'the name is not a status even when both have identical text');
+  assert.ok(label.includes('\x1b[33mcleanup pending\x1b[39m'));
   assert.ok(!label.includes(job.id));
   assert.ok(selectedRow('→ ' + label, 120, theme).includes('\x1b[36m→ \x1b[39m'));
   assert.ok(!selectedRow('→ ' + label, 120, theme, false).includes('\x1b[44m'));
