@@ -230,18 +230,15 @@ export class JobsModule implements Waitable {
   /** Reuse the scoped candidates on the clock; reading elapsed time does not rediscover ownership. */
   private publishActivities(tick = false): void {
     const handle = this.handle!;
-    const cleanupAttention = (job: JobSummary) => job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed';
-    const failed = (job: JobSummary) => (job.state === 'failed' || job.state === 'timed_out') && !job.notified;
     if (!tick) {
-      const scope = this.sessionScope(this.binding.current!.ctx, handle.mode === 'restricted' && handle.control.version < 3,
-        job => isActive(job) || cleanupAttention(job) || failed(job));
+      // Keep the Dock in sync with the active count, independent of notification delivery.
+      const scope = this.sessionScope(this.binding.current!.ctx, handle.mode === 'restricted' && handle.control.version < 3, isActive);
       this.activityJobs = [...new Map(scope.jobs().map(job => [job.id, job])).values()];
     }
-    const jobs = tick ? this.activityJobs.map(job => isActive(job) ? this.control().peek(job.id) : job) : this.activityJobs;
-    const activeIds = jobs.filter(isActive).map(job => job.id);
-    this.status.setActivities('jobs', activeIds, jobs.map(job => ({ id: job.id, text: displayName(job), suffix: jobStatus(job), compactSuffixes: jobCompactStatus(job),
-      priority: cleanupAttention(job) ? 100 : failed(job) ? 80 : job.state === 'stopping' ? 75 : 20 })));
-    this.ticker.update(activeIds.length > 0);
+    const jobs = tick ? this.activityJobs.map(job => this.control().peek(job.id)).filter(isActive) : this.activityJobs;
+    this.status.setActivities('jobs', jobs.map(job => job.id), jobs.map(job => ({ id: job.id, text: displayName(job), suffix: jobStatus(job), compactSuffixes: jobCompactStatus(job),
+      priority: job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed' ? 100 : job.state === 'stopping' ? 75 : 20 })));
+    this.ticker.update(jobs.length > 0);
   }
   private sendQuiet(requestId: string, { text, view }: JobNotice): void {
     // Keep the next-turn string payload and delivery mode; only attach display details.

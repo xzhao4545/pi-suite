@@ -108,7 +108,7 @@ cleanup 有四种状态：
 - cleanup 为 pending；
 - cleanup 为 unconfirmed，且尚未观测到根进程退出（`cleanup.rootExited` 为 false）。
 
-已结算、cleanup 为 unconfirmed 但根进程已退出的 job 不计为活动，仍以 `cleanup unconfirmed` 显示在结果首行和 Dock 中。
+已结算、cleanup 为 unconfirmed 但根进程已退出的 job 不计为活动；`cleanup unconfirmed` 仍显示在结果首行，清理详情可在 `/jobs` 查看。
 
 重复调用与边界：
 
@@ -297,7 +297,7 @@ command 的 exit 或局部 shell 状态只作用于当前一轮。pipe 的轮次
 
 ## 用户操作
 
-主会话空编辑器按 ← 进入底部 Dock，job 行按 Enter 直接打开该 job 的命令/输出查看器。Dock 的选择与按键见 [Dock 键盘进入](../ui/index.md#dock-键盘进入)；完整 job 历史使用 `/jobs`。
+主会话空编辑器按 ← 进入底部 Dock，job 行按 Enter 直接打开该 job 的命令/输出查看器。Dock 只显示活动 job，失败或超时的 job 按同一活动判定移出，不等待结果通知。Dock 的选择与按键见 [Dock 键盘进入](../ui/index.md#dock-键盘进入)；完整 job 历史使用 `/jobs`。
 
 job_start 检查参数后直接执行，普通命令、CLI 预设与 monitor（含 detector）使用同一启动流程，TUI 与非交互模式相同。`attach: true` 需要交互终端。配置入口与默认值见 [CLI 预设与直接启动](launch.md#启动行为)。
 

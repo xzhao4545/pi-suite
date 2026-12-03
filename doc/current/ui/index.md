@@ -58,7 +58,7 @@
 | Goal | 目标摘要，格式见 [目标操作](../goal/operations.md#状态显示) | 仅 `goal.display=dock`，优先级 90 |
 | Tasks | 任务组与子任务，只展开焦点组，见 [任务操作](../tasks/operations.md#常驻摘要) | 自带溢出行（`gapHints:false`） |
 | Agents | 每个 agent 一行，取其最新 run（含父级可见的待答问题）；被新 run 取代的旧失败 run 不占行。`名称 (modelId)`，modelId 为 `provider/` 之后的部分；右侧 `状态 · 运行时间 · ↑输入 ↓输出 · N tools`，窄时依次退为 `状态 · 运行时间 · N tools`、`状态 · 运行时间`、`状态`。待父级回答时状态为 `waiting(parent)`；等待自动恢复的排队 run 在状态后附 dim 的 `retry N/M`；排队与未启动的运行时间为 0 | 最新 run 为活动记录（queued、starting、running、waiting、stopping）或未消费的 failed/limited。优先级：待答问题 100，失败 80，stopping 75，其他 25，queued 15 |
-| Jobs | job 显示名；右侧 `状态 · exit N（或 signal） · 运行时间 · 模式`，按需追加 `cleanup pending/unconfirmed`、`events N`；窄时退为状态加 cleanup，再只留 cleanup 或状态 | 活动 job、cleanup pending/unconfirmed、未通知的 failed/timed_out。优先级：cleanup 100，失败 80，stopping 75，其他 20 |
+| Jobs | job 显示名；右侧 `状态 · exit N（或 signal） · 运行时间 · 模式`，按需追加 `cleanup pending/unconfirmed`、`events N`；窄时退为状态加 cleanup，再只留 cleanup 或状态 | [活动 job](../jobs/index.md#结算与停止)，与状态栏计数使用同一条件。优先级：cleanup 100，stopping 75，其他 20 |
 
 Agents 标题右侧按本分区对象统计状态数量，顺序为 starting、running、waiting、waiting(parent)、stopping、queued、failed、limited，例如 `2 running · 1 queued`；当前父级可见的 workflow 问题也计入。机器 ID 只出现在查看器详情和模型工具正文中。名称、状态和指标是分开的 `DisplayField`（`browser-chrome.ts` 中带 `state` 或 `tone` 的文本片段），状态色只作用于状态字段，名称中出现相同单词不会被染色。
 

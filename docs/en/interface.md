@@ -8,7 +8,7 @@ The Dock is the suite's only persistent widget. It sits above the editor and sho
 
 - **Tasks** shows task groups in ID order with their done/total count: ☐ todo, ⟳ doing, ⚠ blocked, ☑ done. Only the focus group is expanded: the group you selected in the Dock, otherwise the one with work in progress, then a blocked one, then the most recently updated. It shows the most recently completed child and up to 5 unfinished children; the rest are counted as `… N more items`. Up to 4 other unfinished groups show their title only, the rest as `… N more groups`. Finished groups are counted in the last line.
 - **Agents** shows one row per subagent: its name with the model in parentheses, state, run time, input and output tokens, and tool count. Times are shown as `45s`, `12m05s`, `3h07m` or `2d04h`; token counts as `999`, `1.2k`, `3.4M` or `1B`, rounded down. A subagent waiting for an answer shows `waiting(parent)`; one waiting to recover automatically from a network error shows `queued · retry N/M`. Several runs of the same subagent share its row, which follows the latest run.
-- **Jobs** shows active jobs by name and state.
+- **Jobs** shows active jobs by name and state. Settled jobs, including failures, leave the Dock without waiting for a notification; their history remains in `/jobs`. Jobs still being cleaned up, or whose root process exit is unconfirmed, can remain visible.
 - **Workflows** shows active workflow runs.
 
 When rows do not fit, the Dock collapses them and shows markers such as `↓ … 3 more items`. The idle height is limited to half the terminal minus the editor and footer, and to `ui.maxRows` (default 12). Below 18 terminal rows, each section shrinks to a one-line summary. While `ask_user` is shown, the Dock is hidden.
