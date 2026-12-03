@@ -59,6 +59,7 @@
 - [回复结束提示](./pi-suite/ui/notify-reminder.md) — 终端失焦时的回复结束与询问 BEL、Goal 续跑和 Esc 抑制；自动化验证通过，实体终端未手动验收。
 - [Jobs / Subagents 列表与主界面性能](./pi-suite/ui/list-performance.md) — 流式输出独立通知、分支成员索引、列表快照与可见窗口绘制；布局与操作保持不变。
 - [运行热路径性能](./pi-suite/ui/hot-path-performance.md) — Workflow 活动快照和分支索引、显示进度与结算分离、Jobs Monitor 分块读取；按 Linux PTY 测量保留阅读器、补全和 Tasks Dock 的现有实现。
+- [孤儿会话占用协调](./pi-suite/session-cleanup-occupancy.md) — 普通会话直接运行，同机协调下静默保留占用组，继续隔离其他孤儿；Linux 多进程 SDK 验证。
 - [孤儿会话数据清理](./pi-suite/session-cascade-cleanup.md) — 离线 `/suite cleanup` 自动隔离确认的孤儿，支持查询、重试和恢复；Linux 临时存储验收，Windows 与跨盘未实测。
 - [Subagents 统一浏览布局](./pi-suite/ui/subagents/index.md) — 顶部导航、状态/范围筛选、纯记录列表、Types 详情与共享操作栏；Linux SDK 三尺寸及运行控制验收。
 - [目标生命周期与状态摘要基础阶段](./pi-suite/goal-core.md) — 宿主恢复、用户控制、预算、分支归属与状态发布。

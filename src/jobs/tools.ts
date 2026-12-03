@@ -27,7 +27,7 @@ const listSchema = Type.Object(listFields(['active', 'finished', 'all'] as const
 const getSchema = Type.Object({ id, detail: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 const queryHint = 'List: job_list({"state":"all"}); one job: job_get({"id":"job_3fa1c2d0"}).';
 
-export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: ViewerDeps, launch: { config: () => SuiteConfig; tasks?: TasksModule; creator?: Creator }): void {
+export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: ViewerDeps, launch: { config: () => SuiteConfig; tasks?: TasksModule; creator?: Creator; cleanupOwner?: string }): void {
   registerBoundTool(pi, {
     name: 'job_start', ...startRenderers, label: 'Start Job',
     description: 'Start a command as a background job and return at once. mode=pipe (default) records stdout/stderr for builds, tests and batch work; mode=pty runs it in a terminal for REPLs and interactive programs. ' +
@@ -67,7 +67,7 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
       }
       const taskStore = params.taskId ? await launch.tasks!.executionTask(ctx, params.taskId, params.taskGeneration!) : undefined;
       // Pi waits for piped stdin EOF before its initial prompt; PTY keeps interactive input.
-      const job = await manager.start({ ...request, command, cwd, ...owner, creator: launch.creator,
+      const job = await manager.start({ ...request, command, cwd, ...owner, creator: launch.creator, cleanupOwner: launch.cleanupOwner,
         closeInput: agent?.preset === 'pi' && params.mode !== 'pty' }, shell, signal);
       if (taskStore && params.taskId) {
         try { await taskStore.link(params.taskId, { jobId: job.id }, params.taskGeneration!); }

@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { SessionBinding } from '../runtime/binding.ts';
 import { Notifications } from '../runtime/notifications.ts';
 import { WaitRegistry, registerWait } from '../runtime/wait.ts';
@@ -19,6 +19,8 @@ import type { AgentManager } from './manager.ts';
 import type { Execution } from './types.ts';
 import { loadConfig } from '../runtime/config.ts';
 import { registerSuiteRenderers } from '../runtime/renderers.ts';
+import { publishSessionReferences, registerSessionUse } from '../runtime/cleanup/session-use.ts';
+import type { SessionUse } from '../runtime/cleanup/occupancy.ts';
 
 /** Child tools own a private list; only an explicit assigned scope can update parent progress. */
 export async function childSuite(pi: ExtensionAPI, run: Execution, manager: AgentManager): Promise<void> {
@@ -44,7 +46,7 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
   if (tasks) { registerTaskTools(pi, tasks); tasks.registerReminders(pi, () => config, notices); }
   if (jobs) {
     const viewer = { jobs, dock, notifications: notices, keys: () => config.jobs };
-    registerJobTools(pi, jobs, viewer, { config: () => config, tasks,
+    registerJobTools(pi, jobs, viewer, { config: () => config, tasks, cleanupOwner: run.record.ownerSessionId,
       creator: { agentId: run.record.id, runId: run.record.runId,
         ancestors: [...run.record.ancestors, ...run.record.workflowId ? [run.record.workflowId] : []] } });
     waits.register(jobs);
@@ -56,7 +58,10 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
     registerAgentTools(pi, agents, waits, () => loadConfig(run.configCwd), undefined, jobs ?? new JobsModule(pi, binding, notices, status));
   }
   waits.register(agents); registerWait(pi, waits);
+  let use: SessionUse | undefined;
+  publishSessionReferences(pi, () => use);
   pi.on('session_start', async (_event, ctx) => {
+    use = await registerSessionUse(getAgentDir(), ctx, run.record.ownerSessionId);
     binding.bind(ctx);
     recovery?.reset(ctx);
     await tasks?.bind(ctx, { reason: 'startup' });
@@ -71,9 +76,10 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
     return notices.beforeSettle(repair ? { ...event, ...repair } : event) ?? repair;
   });
   pi.on('agent_settled', () => { recovery?.settled(); waits.steeringDelivered(); notices.flush(); });
-  pi.on('session_shutdown', () => {
+  pi.on('session_shutdown', async () => {
     // The child owns its bindings, while the shared job/agent runtimes belong to the Pi process.
     recovery?.reset();
     agents.detach(); jobs?.detach(); tasks?.detach(); notices.detach(); binding.revoke();
+    await use?.release(); use = undefined;
   });
 }

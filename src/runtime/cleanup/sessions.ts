@@ -2,7 +2,7 @@ import { createReadStream, type Dirent } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { CURRENT_SESSION_VERSION, parseSessionEntries, type SessionHeader } from '@earendil-works/pi-coding-agent';
+import { CURRENT_SESSION_VERSION, parseSessionEntries, type SessionEntry, type SessionHeader } from '@earendil-works/pi-coding-agent';
 import { AGENT_ENTRY, decodeAgentRecord } from '../../agents/records.ts';
 import type { AgentRecord } from '../../agents/types.ts';
 import { WORKFLOW_ENTRY_TYPE, decodeWorkflowEntry, type WorkflowEntryData } from '../../agents/workflow/entry.ts';
@@ -37,6 +37,20 @@ export type SavedSession = {path: string; base: string; header: SessionHeader; a
   workflows: Map<string, WorkflowEntryData>; refs: References; stamp: FileStamp; child: boolean};
 
 const idTools = new Set(['job_get', 'job_read', 'job_stop', 'job_write', 'agent_get', 'agent_read', 'agent_send', 'agent_stop']);
+export function collectReferences(refs: References, entry: SessionEntry, path: string): void {
+  if (entry.type === 'custom' && entry.customType === AGENT_ENTRY) agentReferences(refs, decodeAgentRecord(entry.data, path));
+  else if (entry.type === 'custom' && entry.customType === WORKFLOW_ENTRY_TYPE) workflowReferences(refs, decodeWorkflowEntry(entry.data));
+  else if (entry.type === 'message' && entry.message.role === 'assistant') assistantReferences(refs, entry.message);
+}
+export function assistantReferences(refs: References, message: Extract<Extract<SessionEntry, {type: 'message'}>['message'], {role: 'assistant'}>): void {
+  for (const item of message.content) if (item.type === 'toolCall' && item.arguments) {
+    const args = item.arguments;
+    if (idTools.has(item.name)) { addId(refs, args.id); addId(refs, args.runId); }
+    if (item.name === 'agent_workflow') addId(refs, args.resumeFromRunId);
+    const ids = item.name === 'wait' ? args.ids : item.name === 'goal_wait' ? args.waitFor : undefined;
+    if (Array.isArray(ids)) for (const id of ids) addId(refs, id);
+  }
+}
 async function session(base: string, path: string, child: boolean): Promise<SavedSession> {
   const info = await inspect(base, path);
   if (!info?.isFile()) throw new Error(`Not a regular session file: ${path}`);
@@ -61,16 +75,7 @@ async function session(base: string, path: string, child: boolean): Promise<Save
       } else if (entry.type === 'custom' && entry.customType === WORKFLOW_ENTRY_TYPE) {
         const record = decodeWorkflowEntry(entry.data);
         workflowReferences(refs, record); workflows.set(record.id, record);
-      } else if (entry.type === 'message' && entry.message.role === 'assistant') {
-        // Tool calls with explicit IDs can retain a resource; ordinary conversation text cannot.
-        for (const item of entry.message.content) if (item.type === 'toolCall' && item.arguments) {
-          const args = item.arguments;
-          if (idTools.has(item.name)) { addId(refs, args.id); addId(refs, args.runId); }
-          if (item.name === 'agent_workflow') addId(refs, args.resumeFromRunId);
-          const ids = item.name === 'wait' ? args.ids : item.name === 'goal_wait' ? args.waitFor : undefined;
-          if (Array.isArray(ids)) for (const id of ids) addId(refs, id);
-        }
-      }
+      } else if (entry.type === 'message' && entry.message.role === 'assistant') assistantReferences(refs, entry.message);
     }
   } finally { input.destroy(); }
   if (!header || !matches(await inspect(base, path), before)) throw new Error(`Empty or changed session file: ${path}`);

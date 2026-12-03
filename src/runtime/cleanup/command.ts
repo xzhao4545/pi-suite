@@ -10,19 +10,21 @@ import { maintenanceDir, rememberVerifiedHome } from './locations.ts';
 import { inspect, matches, pathKey } from './paths.ts';
 import { orphanCandidates } from './scan.ts';
 import { batches, quarantine, restore } from './quarantine.ts';
+import { coordinated, enableCoordination, readOccupancy, withCoordination } from './occupancy.ts';
 
 export async function cleanupCommand(args: string, ctx: ExtensionCommandContext): Promise<void> {
   const [action, id, extra] = args.trim().split(/\s+/);
-  if (extra || action && action !== 'restore' && action !== 'list' || action === 'restore' && !id || action === 'list' && id) {
-    throw new Error('Usage: /suite cleanup [list | restore <batch-id>]');
+  if (extra || action && !['restore', 'list', 'coordinate'].includes(action) || (action === 'restore') !== Boolean(id)) {
+    throw new Error('Usage: /suite cleanup [list | restore <batch-id> | coordinate]');
   }
   const configuredAgentDir = getAgentDir();
   const agentDir = await realpath(configuredAgentDir);
   if (action !== 'list' && (ctx.mode !== 'tui' || !ctx.isIdle())) {
     throw new Error('Run this command from an idle Pi terminal.');
   }
-  const occupied = () => {
-    const ids = new Set([ctx.sessionManager.getSessionId()]);
+  const occupied = (includeCurrent = true) => {
+    const ids = new Set<string>();
+    if (includeCurrent) ids.add(ctx.sessionManager.getSessionId());
     for (const dir of new Set([configuredAgentDir, agentDir])) {
       for (const key of [AGENT_OWNER, WORKFLOW_OWNER]) {
         const owner = existingOwner(key, dir);
@@ -37,49 +39,62 @@ export async function cleanupCommand(args: string, ctx: ExtensionCommandContext)
     }
     return ids;
   };
+  if (action === 'list') {
+    const ids = await batches(agentDir);
+    ctx.ui.notify(ids.length ? `Cleanup batches:\n${ids.join('\n')}` : 'No recoverable cleanup batches.', 'info');
+    return;
+  }
   const root = maintenanceDir(agentDir);
   await inspect(agentDir, root);
-  await withJsonFileLock(join(root, 'operation.lock'), 'CLEANUP', async () => {
-    if (action === 'list') {
-      const ids = await batches(agentDir);
-      ctx.ui.notify(ids.length ? `Cleanup batches:\n${ids.join('\n')}` : 'No recoverable cleanup batches.', 'info');
-    } else if (action === 'restore') {
-      const result = await restore(agentDir, id!, occupied);
+  if (action === 'coordinate') {
+    if (occupied(false).size) throw new Error('Let background executions settle before enabling cleanup coordination.');
+    await withJsonFileLock(join(root, 'operation.lock'), 'CLEANUP', () => enableCoordination(agentDir));
+    ctx.ui.notify('Local cleanup coordination enabled. Reload Pi to register this session.', 'info');
+    return;
+  }
+  const online = await coordinated(agentDir);
+  const custom = action === 'restore' ? undefined : process.env.PI_CODING_AGENT_SESSION_DIR || SettingsManager.create(ctx.cwd, agentDir,
+    {projectTrusted: ctx.isProjectTrusted()}).getSessionDir();
+  const scope = custom ? resolve(ctx.cwd, custom) : undefined;
+  // Discovery does not block session admission or reference publication. Only the
+  // authoritative rescan and filesystem moves share the coordination transaction.
+  const discovery = action === 'restore' ? undefined : await orphanCandidates(agentDir, scope, occupied());
+  const apply = async (remote?: ReturnType<typeof readOccupancy>) => {
+    if (remote && !remote.local.has(ctx.sessionManager.getSessionId())) throw new Error('This session is not registered for coordinated cleanup. Reload Pi and retry.');
+    const protectedIds = () => new Set([...occupied(), ...remote?.held ?? []]);
+    if (action === 'restore') {
+      const result = await restore(agentDir, id!, protectedIds);
       report(ctx, `Restored ${result.restored} item(s)`, result.errors);
     } else {
-      const custom = process.env.PI_CODING_AGENT_SESSION_DIR || SettingsManager.create(ctx.cwd, agentDir,
-        {projectTrusted: ctx.isProjectTrusted()}).getSessionDir();
-      const scope = custom ? resolve(ctx.cwd, custom) : undefined;
-      const discovery = await orphanCandidates(agentDir, scope, occupied());
+      if (!discovery!.groups.length) { report(ctx, 'Quarantined 0 item(s)', []); return; }
+      const verified = await orphanCandidates(agentDir, scope, protectedIds(), remote?.sources);
+      const candidates = new Map(discovery!.groups.map(group => [group.home.id, group]));
       const ready = [];
       const members = new Map<string, Set<string>>();
-      const protectedGroup = (owner: string, protectedIds: ReadonlySet<string>) =>
-        [...members.get(owner) ?? [owner]].some(id => protectedIds.has(id));
-      if (discovery.groups.length) {
-        // Recheck retained references as well as sources before the first mutation.
-        const current = await orphanCandidates(agentDir, scope, occupied());
-        const indexed = new Map(current.groups.map(group => [group.home.id, group]));
-        const protectedIds = occupied();
-        for (const group of discovery.groups) {
-          const owner = group.home.id;
-          members.set(owner, group.sessionIds);
-          if (protectedGroup(owner, protectedIds)) continue;
-          const prior = new Map(group.items.map(item => [pathKey(item.path), item]));
-          const verified = indexed.get(group.home.id);
-          if (!verified || verified.items.length !== prior.size || verified.items.some(item => {
-            const expected = prior.get(pathKey(item.path));
-            return !expected || !matches(item.stamp, expected.stamp);
-          })) continue;
-          // Legacy provenance would otherwise disappear after moving the first child.
-          await rememberVerifiedHome(agentDir, verified.home);
-          // Session files supply child ownership and creator proof for a later retry.
-          members.set(owner, verified.sessionIds);
-          ready.push(...verified.items.toSorted((a, b) => Number(a.kind === 'subagents') - Number(b.kind === 'subagents')));
-        }
+      for (const group of verified.groups) {
+        const owner = group.home.id, first = candidates.get(owner);
+        if (!first) continue;
+        const prior = new Map(first.items.map(item => [pathKey(item.path), item]));
+        if (group.items.length !== prior.size || group.items.some(item => {
+          const expected = prior.get(pathKey(item.path));
+          return !expected || !matches(item.stamp, expected.stamp);
+        })) continue;
+        await rememberVerifiedHome(agentDir, group.home);
+        // Session files supply child ownership and creator proof for a later retry.
+        members.set(owner, group.sessionIds);
+        ready.push(...group.items.toSorted((a, b) => Number(a.kind === 'subagents') - Number(b.kind === 'subagents')));
       }
-      const result = await quarantine(agentDir, ready, owner => protectedGroup(owner, occupied()));
+      const result = await quarantine(agentDir, ready, owner => {
+        const ids = protectedIds();
+        return [...members.get(owner)!].some(id => ids.has(id));
+      });
       report(ctx, `Quarantined ${result.moved} item(s)${result.ids.length ? ` · batch ${result.ids.join(', ')}` : ''}`, result.errors);
     }
+  };
+  if (online) await withCoordination(agentDir, db => apply(readOccupancy(db)));
+  else await withJsonFileLock(join(root, 'operation.lock'), 'CLEANUP', async () => {
+    if (await coordinated(agentDir)) throw new Error('Cleanup coordination was enabled. Reload Pi and retry.');
+    await apply();
   });
 }
 

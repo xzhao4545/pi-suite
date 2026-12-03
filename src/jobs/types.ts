@@ -40,6 +40,8 @@ export type StartRequest = {
   /** Omitted only for a file-watch monitor, which generates its own command. */
   command?: string; name?: string; cwd: string; mode?: JobMode; timeoutMs?: number; taskId?: string; taskGeneration?: string;
   ownerSessionId: string; anchorEntryId: string | null; creator?: Creator; cols?: number; rows?: number;
+  /** Root attribution for an active job owned by a child SDK session. */
+  cleanupOwner?: string;
   monitor?: MonitorInput; handsFree?: HandsFreeInput;
   /** Noninteractive pipe callers close stdin during launch, before a short command can exit. */
   closeInput?: boolean;

@@ -1,4 +1,5 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { globals as jobGlobals, key as jobKey } from '../jobs/registry.ts';
 import { loadConfig } from './config.ts';
 import { SessionBinding } from './binding.ts';
 import { Notifications } from './notifications.ts';
@@ -12,6 +13,8 @@ import { registerSuiteCommand } from './settings/index.ts';
 import { prepareClipboard } from './clipboard.ts';
 import { CompletionNotifier, type FocusInput } from '../notify/index.ts';
 import type { SubagentsDeps } from '../agents/commands.ts';
+import { handoffSessionUse, publishSessionReferences, registerSessionUse, retireSessionUse } from './cleanup/session-use.ts';
+import type { SessionUse } from './cleanup/occupancy.ts';
 
 export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, focusInput?: FocusInput) {
   let config = loadConfig(initial.cwd);
@@ -131,6 +134,8 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   });
 
   let firstBinding = true;
+  let use: SessionUse | undefined;
+  publishSessionReferences(pi, () => use);
   let observedFile: string | undefined;
   let locationWarning = false;
   // Pi assigns a path at session creation but first writes it with conversation data.
@@ -156,6 +161,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     if (!firstBinding) config = loadConfig(ctx.cwd);
     const goalReason = firstBinding ? reason : "tree";
     firstBinding = false; cachedTypes = undefined;
+    if (!use) use = await registerSessionUse(getAgentDir(), ctx);
     await prepareClipboard(pi, ctx);
     binding.bind(ctx);
     observedFile = undefined; locationWarning = false;
@@ -194,7 +200,25 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     workflows?.detach(); agents?.detach();
     recovery?.reset();
     notifications.detach(); status.detach(); dock.detach(binding.current?.ctx); binding.revoke();
-    return Promise.all([quit, agentQuit, workflowQuit, scheduleQuit]).then(() => { if (agents) pi.events.emit('subagents:disposed', {}); });
+    const outgoing = use;
+    const jobRuntime = jobGlobals[jobKey]?.manager;
+    use = undefined;
+    return Promise.all([quit, agentQuit, workflowQuit, scheduleQuit]).then(async () => {
+      if (outgoing) {
+        const retire = async () => {
+          await schedules?.drain();
+          await retireSessionUse(outgoing, () => Boolean(agents?.manager.cleanupOwners?.().has(outgoing.owner)
+            || workflows?.manager.cleanupOwners?.().has(outgoing.owner)
+            || jobRuntime?.cleanupOwners && [...jobRuntime.cleanupOwners()].includes(outgoing.owner)), listener => [
+            agents?.manager.subscribe(listener), workflows?.manager.subscribe(listener), jobRuntime?.subscribe(listener),
+          ].filter(callback => callback !== undefined));
+        };
+        if (event.reason === 'quit') await retire();
+        // Keep the outgoing lease until the replacement publishes its own references.
+        else handoffSessionUse(outgoing, event.reason === 'reload' ? outgoing.owner : event.targetSessionFile, retire);
+      }
+      if (agents) pi.events.emit('subagents:disposed', {});
+    });
   });
   pi.on("agent_before_settle", async event => {
     const repair = recovery?.beforeSettle(event);

@@ -29,10 +29,11 @@ Without a TUI, `/suite` prints the effective configuration.
 
 ### Cleaning up orphaned session data
 
-Deleting a main session in `/resume` does not remove separately stored subagent sessions, Tasks, Jobs, Workflows, Goals, or schedules. Before quarantining or restoring data, exit any **other** Pi instances using the same storage. You can run `/suite cleanup` directly in your current idle Pi terminal; no restart or launch flags are needed.
+Deleting a main session in `/resume` does not remove separately stored subagent sessions, Tasks, Jobs, Workflows, Goals, or schedules. You can run `/suite cleanup` directly in your current idle Pi terminal; no restart or launch flags are needed. By default, exit any **other** Pi instances using the same storage before quarantining or restoring data.
 
-- `/suite cleanup` automatically quarantines verified orphans without selecting or confirming. It silently keeps the current session and sessions with unsettled work in this Pi process, even if their main files were removed. Other verified orphans are still quarantined. Retained references and uncertain ownership also prevent moves.
-- `/suite cleanup list` lists recoverable batches and does not require closing other instances. `/suite cleanup restore <batch-id>` restores associated data without overwriting existing files or changing data in use by this Pi process. Restore a deleted main session separately from the system trash or a backup. The command does not permanently delete quarantined data.
+- `/suite cleanup` automatically quarantines verified orphans without selecting or confirming. It silently keeps occupied sessions, even if their main files were removed, and still quarantines other verified orphans. Retained references and uncertain ownership also prevent moves.
+- `/suite cleanup list` lists recoverable batches without closing other instances. `/suite cleanup restore <batch-id>` restores associated data without overwriting existing files or changing occupied groups. Restore a deleted main session separately from the system trash or a backup. Quarantined data is not permanently deleted.
+- To keep other windows open, enable coordination once on local storage: exit the other instances, let current background work settle, run `/suite cleanup coordinate`, then `/reload`. Reopen the other windows and continue using `/suite cleanup` normally. Every Pi accessing this storage must use a version of pi-suite that supports coordination. Do not enable it for storage also used by older releases, Pi without the extension, or other machines.
 
 ## Full example with defaults
 

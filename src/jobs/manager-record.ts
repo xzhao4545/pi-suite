@@ -5,12 +5,12 @@ import type { JobSummary, StopResult } from './types.ts';
 
 /** In-process lifecycle state, separate from the persisted and displayable job summary. */
 export type Owned = {
-  job: JobSummary; run?: Tracked; launched: boolean; ready: PromiseWithResolvers<void>;
+  job: JobSummary; cleanupOwner?: string; run?: Tracked; launched: boolean; ready: PromiseWithResolvers<void>;
   settlement?: Promise<void>;
   stopPromise?: Promise<StopResult>; stopDone?: boolean; cleanupSettled?: boolean;
   stopDeadline?: number; stopController?: AbortController; stopTimer?: NodeJS.Timeout;
   timeoutTimer?: NodeJS.Timeout;
-  saveQueue: Promise<void>; dirty?: boolean; saveAttempts?: number; retryAt?: number; persistenceError?: string;
+  saveQueue: Promise<void>; dirty?: boolean; saving?: boolean; saveAttempts?: number; retryAt?: number; persistenceError?: string;
   deleting?: boolean;
   inputQueue: Promise<void>;
   /** Set while the user types in the terminal view; model input is refused until control returns. */

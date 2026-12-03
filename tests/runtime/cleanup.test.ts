@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -18,6 +21,9 @@ import { taskPath } from '../../src/tasks/index.ts';
 import { emptyTasks } from '../../src/tasks/types.ts';
 import { rememberChildRoot, rememberSession } from '../../src/runtime/cleanup/locations.ts';
 import { orphanCandidates } from '../../src/runtime/cleanup/scan.ts';
+import { enableCoordination, readOccupancy, SessionUse, withCoordination } from '../../src/runtime/cleanup/occupancy.ts';
+import { registerSessionUse } from '../../src/runtime/cleanup/session-use.ts';
+import { addId, references } from '../../src/runtime/cleanup/sessions.ts';
 import { host } from '../support/host.ts';
 import { testShell } from '../support/jobs.ts';
 
@@ -140,4 +146,77 @@ test('normal TUI cleanup silently keeps occupied sessions, quarantines other orp
   await assert.rejects(stat(jobs.directory(heldJob)), {code: 'ENOENT'});
   await stat(activeTasks);
   assert.equal(basename(preserved).endsWith('.jsonl'), true);
+});
+
+test('coordinated cleanup quietly skips a remote binding and releases it on exit', {timeout: 20000}, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'pi-suite-two-pi-')));
+  const mainDir = join(root, 'sessions', '--fixture--');
+  const x = conversation(root, mainDir), y = conversation(root, mainDir), b = conversation(root, mainDir);
+  const z = conversation(root, mainDir);
+  // A fork holds an in-memory parent link even after its own JSONL is removed.
+  const referenced = conversation(root, mainDir, z.getSessionFile());
+  await enableCoordination(root);
+  for (const manager of [x, y, z]) {
+    await rememberSession(root, manager);
+    await writeJson(taskPath(root, manager.getSessionId()), emptyTasks());
+  }
+  const spawn = (path: string) => fork(fileURLToPath(new URL('../support/fixtures/cleanup-host.ts', import.meta.url)),
+    [root, path], {execArgv: ['--experimental-transform-types'], stdio: ['ignore', 'ignore', 'inherit', 'ipc']});
+  const a = spawn(x.getSessionFile()!), cleaner = spawn(b.getSessionFile()!), forked = spawn(referenced.getSessionFile()!);
+  const procs = [a, cleaner, forked], exited = procs.map(proc => once(proc, 'exit'));
+  t.after(async () => { for (const proc of procs) proc.kill(); await Promise.all(exited); await rm(root, {recursive: true, force: true}); });
+  await Promise.all(procs.map(async proc => assert.deepEqual((await once(proc, 'message'))[0], {ready: true})));
+  const run = async (action: string) => {
+    const response = once(cleaner, 'message'); cleaner.send(action);
+    const [result] = await response;
+    assert.ok('notices' in result, JSON.stringify(result));
+    return result.notices as {text: string}[];
+  };
+  const yHeader = await readFile(y.getSessionFile()!);
+  for (const fixture of [x, y, z, referenced]) await rm(fixture.getSessionFile()!);
+  const cleanup = (await run('cleanup')).map(item => item.text).join('\n');
+  assert.match(cleanup, /^Quarantined 1 item\(s\) · batch [\w-]+\.$/);
+  const batch = /batch ([\w-]+)/.exec(cleanup)![1];
+  await stat(taskPath(root, x.getSessionId())); await stat(taskPath(root, z.getSessionId()));
+  await assert.rejects(stat(taskPath(root, y.getSessionId())), {code: 'ENOENT'});
+  assert.deepEqual((await run('cleanup')).map(item => item.text), ['Quarantined 0 item(s).']);
+  // Reopening the main session before a batch restore protects its sidecars.
+  await writeFile(y.getSessionFile()!, yHeader);
+  const reopened = spawn(y.getSessionFile()!), closeReopened = once(reopened, 'exit');
+  procs.push(reopened); exited.push(closeReopened);
+  assert.deepEqual((await once(reopened, 'message'))[0], {ready: true});
+  assert.deepEqual((await run(`cleanup restore ${batch}`)).map(item => item.text), ['Restored 0 item(s).']);
+  await assert.rejects(stat(taskPath(root, y.getSessionId())), {code: 'ENOENT'});
+  reopened.send('quit'); await closeReopened;
+  assert.deepEqual((await run(`cleanup restore ${batch}`)).map(item => item.text), ['Restored 1 item(s).']);
+  await stat(taskPath(root, y.getSessionId()));
+  a.send('quit'); assert.equal((await exited[0]!)[0], 0);
+  assert.match((await run('cleanup'))[0]!.text, /^Quarantined [1-9]\d* item/);
+  await assert.rejects(stat(taskPath(root, x.getSessionId())), {code: 'ENOENT'});
+  await stat(taskPath(root, z.getSessionId()));
+  forked.kill(); await exited[2];
+  assert.match((await run('cleanup'))[0]!.text, /^Quarantined [1-9]\d* item/);
+  await assert.rejects(stat(taskPath(root, z.getSessionId())), {code: 'ENOENT'});
+  cleaner.send('quit'); assert.equal((await exited[1]!)[0], 0);
+});
+
+test('admission and reference publication wait for cleanup, then reject a vanished main session', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'pi-suite-cleanup-race-')));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  await enableCoordination(root);
+  const x = conversation(root, join(root, 'sessions'));
+  const use = await SessionUse.register(root, 'other', async () => {});
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const lock = withCoordination(root, async db => {
+    entered.resolve(); await finish.promise;
+    assert.deepEqual([...readOccupancy(db).sources[0]!.refs.ids], []);
+    await rm(x.getSessionFile()!);
+  });
+  await entered.promise;
+  const refs = references(); addId(refs, 'job_12345678');
+  const publishing = use.add(refs);
+  const opening = assert.rejects(registerSessionUse(root, {sessionManager: x} as never), /disappeared before Suite/);
+  finish.resolve(); await Promise.all([lock, publishing, opening]);
+  assert.deepEqual(await withCoordination(root, db => [...readOccupancy(db).sources[0]!.refs.ids]), ['job_12345678']);
+  await use.release();
 });

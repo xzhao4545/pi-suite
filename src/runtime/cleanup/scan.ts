@@ -17,7 +17,8 @@ type Group = {id: string; home?: Home; blockers: Set<string>; items: Map<string,
 type ReferenceSource = {path: string; refs: References};
 
 type PlannedGroup = {home: Home; items: Candidate[]; sessionIds: Set<string>};
-export async function orphanCandidates(directory: string, extraRoot?: string, occupied: ReadonlySet<string> = new Set()): Promise<{groups: PlannedGroup[]; skipped: string[]}> {
+export async function orphanCandidates(directory: string, extraRoot?: string, occupied: ReadonlySet<string> = new Set(),
+  liveReferences: readonly {owner: string; refs: References}[] = []): Promise<{groups: PlannedGroup[]; skipped: string[]}> {
   const agentDir = await realpath(directory), registry = await locations(agentDir);
   const sessions = await readSessions(agentDir, registry.sessions, registry.childRoots, extraRoot);
   const registryByOwner = new Map(registry.sessions.map(home => [home.id, home]));
@@ -195,12 +196,8 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
     const target = actor(id); if (target) await sidecar(target, agentDir, file, 'schedules');
   }
 
-  const normalized = new Map<string, string>();
-  for (const {path, refs} of sources) {
-    const holder = byPath.get(pathKey(path));
-    const protect = (target: Group | undefined) => {
-      if (target && holder !== target) target.blockers.add(`Referenced by ${path}`);
-    };
+  const normalized = new Map<string, string>(), liveProtected = new Set<Group>();
+  async function protectReferences(refs: References, protect: (group?: Group) => void) {
     for (const ref of refs.paths) {
       let key = normalized.get(ref);
       if (!key) { key = await referenceKey(ref); normalized.set(ref, key); }
@@ -208,6 +205,12 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
     }
     for (const ref of refs.ids) for (const target of byResource.get(ref) ?? []) protect(target);
   }
+  for (const {owner, refs} of liveReferences) await protectReferences(refs, target => {
+    if (target && target.id !== owner) liveProtected.add(target);
+  });
+  for (const {path, refs} of sources) await protectReferences(refs, target => {
+    if (target && byPath.get(pathKey(path)) !== target) target.blockers.add(`Referenced by ${path}`);
+  });
   const sessionIds = new Map<Group, Set<string>>();
   for (const [id, target] of ownersBySession) {
     let ids = sessionIds.get(target);
@@ -217,7 +220,7 @@ export async function orphanCandidates(directory: string, extraRoot?: string, oc
   const eligible: PlannedGroup[] = [], skipped: string[] = [];
   for (const target of groups.values()) {
     const ids = sessionIds.get(target) ?? new Set([target.id]);
-    if (!target.items.size || knownIds.has(target.id) || [...ids].some(id => occupied.has(id))) continue;
+    if (!target.items.size || liveProtected.has(target) || knownIds.has(target.id) || [...ids].some(id => occupied.has(id))) continue;
     if (!target.home) { target.blockers.add('No verified location for the missing main session'); }
     else if (await inspect(target.home.root.path, target.home.file)) target.blockers.add(`Owner path still exists: ${target.home.file}`);
     if (target.blockers.size || !target.home) skipped.push(`${target.id}: ${[...target.blockers].join('; ')}`);

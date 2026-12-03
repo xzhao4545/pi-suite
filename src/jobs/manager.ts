@@ -35,7 +35,7 @@ export class JobManager {
   readonly runtimeId: string;
   private store: JobStore;
   private jobs = new Map<string, Owned>();
-  private admissions = new Set<{ownerSessionId: string}>();
+  private admissions = new Set<Pick<StartRequest, 'ownerSessionId' | 'cleanupOwner'>>();
   private listeners = new Set<() => void>();
   private stoppingCreators = new Set<string>();
   /** Jobs whose automatic wake was paused by Esc; their results arrive with the next user turn. */
@@ -74,7 +74,7 @@ export class JobManager {
     if (item.deleting) return item.saveQueue;
     item.saveQueue = item.saveQueue.then(async () => {
       if (!item.dirty) return;
-      item.dirty = false;
+      item.dirty = false; item.saving = true;
       try {
         await this.store.save(item.job);
         item.persistenceError = undefined; item.saveAttempts = 0; item.retryAt = undefined;
@@ -82,7 +82,7 @@ export class JobManager {
         item.dirty = true; item.persistenceError = String(error);
         item.saveAttempts = (item.saveAttempts ?? 0) + 1;
         item.retryAt = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(item.saveAttempts - 1, 5));
-      }
+      } finally { item.saving = false; }
     }).finally(() => this.changed());
     return item.saveQueue;
   }
@@ -99,7 +99,7 @@ export class JobManager {
       throw new ToolError('INVALID_ARGS', 'command must be 1-32768 characters, name at most 80, timeoutMs 1-86400000');
     }
     this.admit(signal);
-    const admission = {ownerSessionId: request.ownerSessionId};
+    const admission = {ownerSessionId: request.ownerSessionId, cleanupOwner: request.cleanupOwner};
     this.admissions.add(admission);
     let workspace;
     try {
@@ -122,7 +122,7 @@ export class JobManager {
       ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}), exitCode: null,
       cleanup: { state: 'not_required', scope: [], rootExited: false },
     };
-    const item: Owned = { job, launched: false, ready: Promise.withResolvers(), saveQueue: Promise.resolve(), inputQueue: Promise.resolve(), pendingEvents: [] };
+    const item: Owned = { job, cleanupOwner: request.cleanupOwner, launched: false, ready: Promise.withResolvers(), saveQueue: Promise.resolve(), inputQueue: Promise.resolve(), pendingEvents: [] };
     // Registered before any await so a concurrent creator stop or quit includes this job.
     this.jobs.set(id, item);
     if (this.creatorStopping(request.creator)) job.stopReason = 'agent';
@@ -501,8 +501,14 @@ export class JobManager {
     }
   }
   *cleanupOwners(): IterableIterator<string> {
-    for (const admission of this.admissions) yield admission.ownerSessionId;
-    for (const item of this.jobs.values()) if (item.deleting || !item.launched || item.dirty || isActive(item.job)) yield item.job.ownerSessionId;
+    for (const admission of this.admissions) {
+      yield admission.ownerSessionId;
+      if (admission.cleanupOwner) yield admission.cleanupOwner;
+    }
+    for (const item of this.jobs.values()) if (item.deleting || !item.launched || item.dirty || item.saving || isActive(item.job)) {
+      yield item.job.ownerSessionId;
+      if (item.cleanupOwner) yield item.cleanupOwner;
+    }
   }
   hasOccupancy(): boolean { return !this.cleanupOwners().next().done; }
 }
