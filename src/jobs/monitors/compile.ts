@@ -88,7 +88,7 @@ export function compileMonitor(input: MonitorInput, command: string | undefined,
     throw new ToolError('INVALID_ARGS', strategy === 'file-watch' ? 'file-watch needs monitor.fileWatch and no command' : 'command is required');
   }
   // A stdin-transport shell (legacy WSL bash) cannot also pipe the candidate JSON to a detector.
-  if (input.detector && shell.commandTransport !== 'argv') throw new ToolError('INVALID_ARGS', 'monitor.detector needs a Bash that takes commands as arguments (Git Bash shellPath on Windows)');
+  if (input.detector && shell.commandTransport === 'stdin') throw new ToolError('INVALID_ARGS', 'monitor.detector cannot use a shell that reads commands from stdin (set shellPath to Git Bash on Windows)');
   const ids = input.triggers.map(trigger => trigger.id);
   if (new Set(ids).size !== ids.length) throw new ToolError('INVALID_ARGS', 'monitor trigger ids must be unique');
   const pollMs = input.poll?.intervalMs ?? 5000;

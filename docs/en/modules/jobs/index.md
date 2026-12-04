@@ -11,7 +11,7 @@ The jobs module runs commands in the background of the current Pi process and le
 | `pipe` (default) | Builds, tests and batch commands. | `stdout` and `stderr` kept separately, plus an `input` record. |
 | `pty` | Interactive programs, REPLs, login prompts and coding-agent CLIs. | Terminal `output` and `input`, plus a saved final screen. |
 
-Both modes run through Pi's own Bash selection: `shellPath` in Pi's settings, otherwise Pi's default lookup. On Windows, the WSL `C:\Windows\System32\bash.exe` reads its script from stdin. PTY jobs refuse it. Pipe jobs run, but they cannot accept `job_write` input or use `monitor.detector`. Set `shellPath` to Git Bash to avoid these limits.
+Both modes run through Pi's own Bash selection: `shellPath` in Pi's settings, otherwise Pi's default lookup. Pi 1.8's Git Bash passes the command in an environment variable, leaving stdin available to jobs and monitor detectors. On Windows, the WSL `C:\Windows\System32\bash.exe` reads its script from stdin. PTY jobs refuse it. Pipe jobs run, but they cannot accept `job_write` input or use `monitor.detector`. Set `shellPath` to Git Bash to avoid these limits.
 
 Jobs are grouped by workspace: the Git top-level directory of the job's cwd, or the cwd itself outside a repository or when Git is not installed.
 

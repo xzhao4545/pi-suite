@@ -163,7 +163,7 @@ run 自身结算时（`launch` 的 finally）：
 2. 否则放在直接父会话文件所在目录下的 `subagents/`；父文件已在 `subagents/` 中时直接使用该目录，嵌套不再加层。
 3. 父会话在内存中时，放在 Pi 按 child cwd 计算的默认会话目录（`<agentDir>/sessions/<编码后的 cwd>/`）下的 `subagents/`。
 
-PI_CODING_AGENT_SESSION_DIR 和 Pi settings 的 sessionDir 只影响主会话文件的位置，child 跟随主会话目录。普通启动、workflow、mention 和调度触发在新建持久 child 会话时使用 `session.ts` 的 `createChildSession`。恢复时复用保留的会话树，或打开记录中的 sessionFile。
+PI_CODING_AGENT_SESSION_DIR 和 Pi settings 的 sessionDir 只影响主会话文件的位置，child 跟随主会话目录。普通启动、workflow、mention 和调度触发在新建持久 child 会话时使用 `session.ts` 的 `createChildSession`。恢复时复用保留的会话树，或显式用记录中的 `sessionFile` 和它所在的目录打开会话，确保后续保存和清理登记使用子会话目录。
 
 Pi 1.5.0 的 `SessionManager.list` 只读取指定目录直接包含的 `.jsonl`，`listAll` 只读取 sessions 下一层目录，所以 `subagents/` 中的 child 不出现在 `/resume` 列表中。
 

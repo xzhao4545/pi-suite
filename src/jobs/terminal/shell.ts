@@ -4,7 +4,17 @@ import { getAgentDir, getShellConfig, SettingsManager } from '@earendil-works/pi
 export interface ResolvedShellConfig {
   readonly shell: string;
   readonly args: readonly string[];
-  readonly commandTransport: 'argv' | 'stdin';
+  readonly commandTransport: 'argv' | 'env' | 'stdin';
+}
+
+export function shellInvocation(shell: ResolvedShellConfig, command: string) {
+  const args = [...shell.args];
+  const env = { ...process.env };
+  if (shell.commandTransport === 'argv') args.push(command);
+  // Pi 1.8's Git Bash runner reads this variable and unsets it before evaluating the command.
+  // Keep it local to this spawn; older Pi versions never select env transport.
+  if (shell.commandTransport === 'env') env.PI_BASH_COMMAND = command;
+  return { args, env };
 }
 
 /**

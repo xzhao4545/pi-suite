@@ -4,7 +4,7 @@
 import { TerminalScreen } from './screen.ts';
 import type { TerminalSnapshot } from './snapshot.ts';
 import { buildCursorPositionResponse, buildPrimaryDeviceAttributesResponse, splitAroundDeviceQueries, type DeviceQuery } from './protocol.ts';
-import type { ResolvedShellConfig } from './shell.ts';
+import { shellInvocation, type ResolvedShellConfig } from './shell.ts';
 import { createPtyProcess, type PtyExitEvent, type PtyProcess } from '../backends/pty.ts';
 
 type OutputBatch = { chunks: string[]; queryAfter?: DeviceQuery };
@@ -30,14 +30,14 @@ export class PtyTerminalSession extends TerminalScreen {
   constructor(private options: PtySessionOptions, spawnPty = createPtyProcess) {
     const { cols = 80, rows = 24, scrollback = 5000 } = options;
     super(cols, rows, scrollback);
-    if (options.shellConfig.commandTransport !== 'argv') {
+    if (options.shellConfig.commandTransport === 'stdin') {
       throw new Error(`PTY jobs cannot use "${options.shellConfig.shell}" because it reads commands from stdin; set shellPath to Git Bash in Pi settings.json`);
     }
     this.xterm.buffer.onBufferChange(buffer => { if (buffer.type === 'alternate') this.alternateScreen = true; });
+    const { args, env: shellEnv } = shellInvocation(options.shellConfig, options.command);
     const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries({ TERM: 'xterm-256color', ...process.env })) if (value !== undefined) env[key] = value;
-    this.ptyProcess = spawnPty(options.shellConfig.shell, [...options.shellConfig.args, options.command],
-      { name: 'xterm-256color', cols, rows, cwd: options.cwd, env });
+    for (const [key, value] of Object.entries({ TERM: 'xterm-256color', ...shellEnv })) if (value !== undefined) env[key] = value;
+    this.ptyProcess = spawnPty(options.shellConfig.shell, args, { name: 'xterm-256color', cols, rows, cwd: options.cwd, env });
     this.ptyProcess.onData(data => {
       if (this.disposed) return;
       const { segments, trailingText } = splitAroundDeviceQueries(typeof data === 'string' ? data : data.toString('utf8'));

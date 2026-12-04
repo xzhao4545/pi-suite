@@ -1,4 +1,5 @@
 // Same-process SDK lifecycle adapted from @tintinweb/pi-subagents 0.23.0 src/agent-runner.ts (MIT).
+import { dirname } from 'node:path';
 import { createAgentSession, getAgentDir, SessionManager, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import type { AgentEventKind, Execution } from './types.ts';
 import { AGENT_ENTRY, resultText } from './records.ts';
@@ -18,7 +19,8 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
   const modelRuntime = parentModelRuntime(parent.ctx);
   const { settingsManager, loader, scope } = await childResources(run, factory);
   if (run.controller.signal.aborted) return;
-  const manager = run.sessionManager ?? (record.sessionFile ? SessionManager.open(record.sessionFile)
+  // Pi 1.8 defaults open() to the workspace's main session directory unless it is passed explicitly.
+  const manager = run.sessionManager ?? (record.sessionFile ? SessionManager.open(record.sessionFile, dirname(record.sessionFile))
     : record.persisted ? createChildSession(record.cwd, parent.ctx.sessionManager.getSessionFile(),
       run.type.sessionDir === undefined ? undefined : resourcePath(run.type.sessionDir, record.cwd)) : SessionManager.inMemory(record.cwd));
   if (record.persisted && run.type.sessionDir !== undefined) {

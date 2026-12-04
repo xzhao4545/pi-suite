@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { ResolvedShellConfig } from '../terminal/shell.ts';
+import { shellInvocation, type ResolvedShellConfig } from '../terminal/shell.ts';
 import { trackIdentity, type Tracked } from './process.ts';
 import type { ExitObservation } from '../types.ts';
 
@@ -37,9 +37,9 @@ export async function launchPipe(input: { command: string; cwd: string; shell: R
   let stderr: FileHandle;
   try { stderr = await openOutput(input.stderrPath); } catch (error) { await stdout.close().catch(() => {}); throw error; }
   try {
-    const byStdin = input.shell.commandTransport === 'stdin';
-    const child = spawn(input.shell.shell, byStdin ? [...input.shell.args] : [...input.shell.args, input.command], {
-      cwd: input.cwd, env: { ...process.env }, windowsHide: true, detached: process.platform !== 'win32',
+    const { args, env } = shellInvocation(input.shell, input.command);
+    const child = spawn(input.shell.shell, args, {
+      cwd: input.cwd, env, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', stdout.fd, stderr.fd],
     });
     const exit = Promise.withResolvers<ExitObservation>();
@@ -62,7 +62,7 @@ export async function launchPipe(input: { command: string; cwd: string; shell: R
     child.once('spawn', () => started.resolve());
     child.stdin?.on('error', error => { inputError = String(error); });
     // Legacy WSL bash reads its script from stdin; such shells cannot also receive job input.
-    if (byStdin) child.stdin?.end(input.command);
+    if (input.shell.commandTransport === 'stdin') child.stdin?.end(input.command);
     await started.promise;
     run.pid = child.pid!;
     trackIdentity(run);

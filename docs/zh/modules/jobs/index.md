@@ -11,7 +11,7 @@ jobs 模块在当前 Pi 进程的后台运行命令，并让模型读取输出�
 | `pipe`（默认） | 构建、测试和批处理命令。 | 分开保存 `stdout` 和 `stderr`，另有 `input` 记录。 |
 | `pty` | 交互程序、REPL、登录提示和编码 agent CLI。 | 终端 `output` 和 `input`，另保存最终屏幕。 |
 
-两种模式都使用 Pi 自身的 Bash 选择：Pi 设置中的 `shellPath`，否则使用 Pi 的默认查找。在 Windows 上，WSL 的 `C:\Windows\System32\bash.exe` 从 stdin 读取脚本：PTY job 拒绝使用它；pipe job 可以运行，但不能接收 `job_write` 输入，也不能使用 `monitor.detector`。把 `shellPath` 设为 Git Bash 可避免这些限制。
+两种模式都使用 Pi 自身的 Bash 选择：Pi 设置中的 `shellPath`，否则使用 Pi 的默认查找。Pi 1.8 的 Git Bash 通过环境变量传命令，job 和 monitor detector 可以照常使用标准输入。在 Windows 上，WSL 的 `C:\Windows\System32\bash.exe` 从 stdin 读取脚本：PTY job 拒绝使用它；pipe job 可以运行，但不能接收 `job_write` 输入，也不能使用 `monitor.detector`。把 `shellPath` 设为 Git Bash 可避免这些限制。
 
 job 按工作区归类：job cwd 所在的 Git 顶层目录；不在仓库中或未安装 Git 时为 cwd 本身。
 

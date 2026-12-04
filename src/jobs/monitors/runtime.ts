@@ -8,7 +8,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { normalizeVisibleText } from '../terminal/visible-text.ts';
 import { sanitizeText } from '../../runtime/text.ts';
-import type { ResolvedShellConfig } from '../terminal/shell.ts';
+import { shellInvocation, type ResolvedShellConfig } from '../terminal/shell.ts';
 import { POLL_BOUNDARY, type CompiledMonitor, type Strategy } from './compile.ts';
 
 export type MonitorEvent = {
@@ -36,7 +36,8 @@ function summarizeDiff(previous: string, current: string): string {
 
 async function runDetector(detector: NonNullable<CompiledMonitor['detector']>, candidate: Candidate, shell: ResolvedShellConfig, cwd: string): Promise<Partial<Candidate> & { emit: boolean }> {
   const exited = Promise.withResolvers<number | null>();
-  const child = spawn(shell.shell, [...shell.args, detector.command], { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const { args, env } = shellInvocation(shell, detector.command);
+  const child = spawn(shell.shell, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   let stdout = '', stderr = '';
   const timer = setTimeout(() => { child.kill(); exited.reject(new Error(`detector timed out after ${detector.timeoutMs}ms`)); }, detector.timeoutMs);
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });

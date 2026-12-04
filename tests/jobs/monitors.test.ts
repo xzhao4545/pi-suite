@@ -37,6 +37,30 @@ test("stream monitor: literal and threshold triggers, exact-line dedupe, cooldow
   } finally { await jobs.shutdown(Date.now() + 5000); }
 });
 
+test('Pi env shell transport preserves multiline commands and stdin in pipe jobs, PTYs and detectors', {timeout: 20000}, async t => {
+  const root = agentDir(), work = cwd(), jobs = manager(root);
+  t.after(async () => {
+    await jobs.shutdown(Date.now() + 5000);
+    for (const dir of [root, work]) rmSync(dir, {recursive: true, force: true});
+  });
+  // Use Pi's own runner when Git Bash selects env, otherwise exercise the same contract with local Bash.
+  const envShell = shell.commandTransport === 'env' ? shell : {...shell, commandTransport: 'env' as const,
+    args: ['-c', 'test "$#" -eq 0 && eval -- "unset PI_BASH_COMMAND; ${PI_BASH_COMMAND:?}"']};
+  const inherited = process.env.PI_BASH_COMMAND;
+  for (const mode of ['pipe', 'pty'] as const) {
+    const {id} = await jobs.start({cwd: work, ...owner, mode,
+      command: `# ${'x'.repeat(8192)}\nread -r line\nprintf 'received:%s\\n' "$line"`, monitor: {
+        triggers: [{id: 'raw', literal: 'received:'}],
+        detector: {command: 'read -r json; case "$json" in *received:hello*) echo \'{"triggerId":"accepted"}\';; *) echo false;; esac'},
+      }}, envShell);
+    jobs.write(id, 'hello\n', {source: 'model', kind: 'text', text: 'hello'});
+    const done = await settled(jobs, id);
+    assert.equal(done.exitCode, 0);
+    assert.deepEqual(events(jobs, done).map(event => `${event.triggerId}:${event.lineOrDiff}`), ['accepted:received:hello']);
+  }
+  assert.equal(process.env.PI_BASH_COMMAND, inherited);
+});
+
 test("poll-diff fires on changed output; file-watch fires on file events without a command", { timeout: 30000 }, async () => {
   const jobs = manager(), dir = cwd();
   try {

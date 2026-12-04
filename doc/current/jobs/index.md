@@ -396,7 +396,7 @@ Delete 的条件：控制桥提供 clear，job 已结算且 cleanup 不是 pendi
 
 ## Shell
 
-pipe 与 PTY 都使用 Pi 自己的 Bash 选择：settings 中的 shellPath，否则 Pi 的默认查找。Windows 上若选中 WSL 的 `C:\Windows\System32\bash.exe`，Pi 通过 stdin 传入命令：pipe job 因此无法再接收 job_write 输入，PTY job 启动失败，detector 返回 INVALID_ARGS。需要在 settings.json 中把 shellPath 设为 Git Bash。
+pipe 与 PTY 都使用 Pi 自己的 Bash 选择：settings 中的 shellPath，否则 Pi 的默认查找。Pi 1.8 的 Git Bash 通过环境变量传命令，pipe、PTY 和 monitor detector 都保留标准输入。Windows 上若选中 WSL 的 `C:\Windows\System32\bash.exe`，Pi 通过 stdin 传入命令：pipe job 因此无法再接收 job_write 输入，PTY job 启动失败，detector 返回 INVALID_ARGS。需要在 settings.json 中把 shellPath 设为 Git Bash。
 
 PTY 以 120×30 启动，环境变量 TERM=xterm-256color；Linux 上移除 TMUX、STY、COLUMNS、LINES 等会误导程序的变量。
 

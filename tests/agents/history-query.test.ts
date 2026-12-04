@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
-import type { ExtensionCommandContext, ExtensionContext, ExtensionUIContext } from '@earendil-works/pi-coding-agent';
+import { SessionManager, type ExtensionCommandContext, type ExtensionContext, type ExtensionUIContext } from '@earendil-works/pi-coding-agent';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import { host } from '../support/host.ts';
 import { agentDir } from '../support/jobs.ts';
@@ -12,6 +12,7 @@ import { terminal } from '../support/terminal.ts';
 import { agentRuntime } from '../../src/agents/runtime.ts';
 import { agentSummary } from '../../src/agents/index.ts';
 import { loadConfig } from '../../src/runtime/config.ts';
+import { locations } from '../../src/runtime/cleanup/locations.ts';
 import { DetailsView } from '../../src/ui/details.ts';
 import { BrowserView } from '../../src/ui/browser.ts';
 
@@ -28,6 +29,8 @@ async function setup() {
   const first = await sourceManager.start({ type: 'archive', prompt: 'first saved prompt', background: false,
     name: 'a long archived agent name that remains selectable without shortening its run identity'.slice(0, 80) }, { ctx }, config, undefined, { cwd: target });
   const previous = await first.done.promise;
+  // A resumed custom child must not register the workspace's default Pi directory as a child root.
+  mkdirSync(SessionManager.create(target).getSessionDir(), {recursive: true});
   const resumed = await sourceManager.send(previous.id, 'second saved prompt', { ctx }, config);
   const foreign = await resumed.run.done.promise;
   const ordinaryRun = await sourceManager.start({ prompt: 'ordinary saved prompt', background: false }, { ctx }, config);
@@ -69,6 +72,8 @@ test('workspace queries discover durable owners, custom-directory target runs an
   try {
     assert.equal(h.manager.records().length, 0);
     assert.ok(h.foreign.sessionFile!.startsWith(h.customDir)); assert.equal(h.foreign.cwd, h.target);
+    assert.equal(h.foreign.sessionFile, h.previous.sessionFile);
+    assert.deepEqual((await locations(h.root)).childRoots.map(root => root.path), [h.customDir]);
     const old = await h.invoke('agent_read', { id: h.previous.id, runId: h.previous.runId, stream: 'transcript' });
     assert.match(JSON.stringify(old.content), /first saved answer/); assert.doesNotMatch(JSON.stringify(old.content), /second saved answer/);
     const progress = await h.invoke('agent_get', { id: h.foreign.id });
