@@ -64,7 +64,7 @@ test('literal CLI prompts round-trip through Bash; pi fork arguments never becom
   } finally { await jobs.shutdown(Date.now() + 5000); }
 });
 
-test('real Pi 1.5 CLI preserves literal @ prompts in fork, pipe, JSON and the shared PTY viewer', {timeout: 30000}, async () => {
+test('official Pi CLI preserves literal @ prompts in fork, pipe, JSON and the shared PTY viewer', {timeout: 30000}, async () => {
   const root = agentDir(), target = join(root, 'cli-sessions'), capture = join(root, 'received.json'), extension = join(root, 'offline-provider.ts');
   mkdirSync(target);
   // The provider runs inside the real CLI. It records the received model context so

@@ -6,7 +6,7 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| Pi peer 与开发依赖 | `@earendil-works/pi-coding-agent`、`pi-ai`、`pi-tui` 的 peer 为 `>=1.6.1`，开发依赖精确锁定 1.6.1 作为验收基线，使用官方未修改的包及新作用域 API；组件 `render()` 按 1.6 的 `readonly string[]` 契约透传，不原地修改子组件输出 |
+| Pi peer 与开发依赖 | `@earendil-works/pi-coding-agent`、`pi-ai`、`pi-tui` 的 peer 为 `>=1.8.0`，开发依赖精确锁定 1.8.0 作为验收基线，使用官方未修改的包及新作用域 API；组件 `render()` 按 `readonly string[]` 契约透传，不原地修改子组件输出 |
 | typebox | 1.3.27 |
 | 调度运行依赖 | croner 10.0.1 |
 | 运行环境 | Node.js 24+，pnpm 12.6.0 |
@@ -14,7 +14,7 @@
 - Linux 按操作系统能力验证，复用已有 Node.js/nvm 环境，不安排发行版专项或安装新发行版。
 - 非交互 shell 先加载 nvm 初始化脚本，再解析 `node` 命令。
 - 公共基础检查另在 Linux 已有 WSL/nvm 环境（Node 24.14.0）与 Windows 通过，见 [目标基础阶段](../finished/pi-suite/goal-core.md)。
-- `pnpm-workspace.yaml` 的 `supportedArchitectures` 为 Windows/Linux 保留平台可选依赖，使共享依赖目录包含 TypeScript 7 的两平台编译器。
+- `pnpm-workspace.yaml` 的 `strictPeerDependencies` 要求安装时拒绝缺失或版本不匹配的 peer 依赖；`supportedArchitectures` 为 Windows/Linux 保留平台可选依赖，使共享依赖目录包含 TypeScript 7 的两平台编译器。
 
 | 模块 | 上游基线 | 许可证 |
 | --- | --- | --- |
@@ -25,8 +25,9 @@
 
 ## 官方宿主与支持范围
 
-- 验收基线为官方未修改的 Pi 1.6.1；下文各专项验收记录注明了实际使用的 Pi 版本。`dist/bundle/cli.js` 与 `dist/bundle/rpc-entry.js` 通过真实加载与运行验收，见 [官方 Pi 兼容验收](../finished/pi-suite/official-pi-compatibility/validation.md)。
-- Linux 上官方 Pi 1.8.0 通过类型检查和全量回归（284 项），包括实际 CLI／RPC 与自定义目录的子代理续跑。Git Bash 的环境变量传输协议在 Linux Bash 中覆盖了 pipe、PTY、detector 和标准输入；未在 Pi 1.8.0 的原生 Windows 上验收。
+- 验收基线为官方未修改的 Pi 1.8.0；各专项验收记录注明了实际使用的 Pi 版本。`dist/bundle/cli.js` 与 `dist/bundle/rpc-entry.js` 通过实际加载和运行验收。
+- Linux 上官方 Pi 1.8.0 通过类型检查和全量回归（284 项），包括实际 CLI／RPC 与自定义目录的子代理续跑；环境变量传输用例覆盖 pipe、PTY、detector 和标准输入。
+- Windows 上使用官方 Pi 1.8.0 验证实际 CLI／RPC 与 ConPTY，并用本机安装的 Pi 离线加载源码，验证任务、子代理和 Jobs 工具调用。
 - Linux PTY/xterm 覆盖 regular/fullscreen 下的 Tasks/Subagents/Jobs、Dock、正文搜索、工具键盘展开、活动 child 的中文原生 Editor、持久 clone、resize、返回和自然退出。本地 HTTP SSE 覆盖 Responses 保存、重启 resume，以及同模型/跨模型的原版 phase 行为。
 - 包以 `pi-suite` 发布到 npm，发布流程见[发布](./installation.md#发布)。从 npm 和本地路径的端到端安装延期，不计为通过，见 [安装验收边界](../finished/pi-suite/official-pi-compatibility/index.md#状态与执行权限)。
 - 未证明的范围：实体人工终端、Windows 人工交互、外网账号/组织权限、真实上游密文解密、中转粘性。各平台专项的结论不扩大到这些范围。
@@ -182,10 +183,11 @@ pnpm test
 
 | 检查 | 环境 | 结果 |
 | --- | --- | --- |
-| `pnpm typecheck` | Linux，Node 24.22.2 | 通过，约 2 秒 |
-| `pnpm test` | Linux，Node 24.22.2，官方未修改 Pi 1.6.1 | 共 259 项全部通过，无失败、跳过或取消；约 62 秒 |
+| `pnpm typecheck` | Linux、Windows，Node 24.22.2，官方 Pi 1.8.0 | 通过 |
+| `pnpm test` | Linux，Node 24.22.2，官方 Pi 1.8.0 | 284 项全部通过，无失败、跳过或取消 |
+| `pnpm test` | Windows，Node 24.22.2，官方 Pi 1.8.0 | 全量复跑 284 项全部通过；清理协调用例曾间歇失败，单独运行及全量复跑均未复现 |
 
-`tests/runtime/cli-host.test.ts` 的实际 CLI 用例使用 10 秒等待期限；与其他 CLI/Worker 进程同时运行时可能超时，单独重跑通过。
+`tests/runtime/cli-host.test.ts` 的交互态屏幕等待期限为 15 秒；出现超时时可单独重跑以区分并发资源竞争和实际交互回归。
 
 测试集覆盖询问、目标、任务、执行、子代理、workflow 与共享组件的当前契约。实际 Pi SDK 经原生工具包装器验证注册与结果；TUI 组件检查 40×24、60×30、120×40 下的询问高度与可见宽度；原生 footer 检查 40、60、120 列的状态行与宽度。平台与安装范围以 [平台范围](#平台范围) 和 [官方宿主与支持范围](#官方宿主与支持范围) 为准。
 

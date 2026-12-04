@@ -75,7 +75,7 @@ To release a new version:
 
 ## Platform coverage
 
-- Supported host: official, unmodified Pi 1.6.1 or later. Peer dependencies are `>=1.6.1`; dev dependencies are pinned to `1.6.1` to check the minimum supported version. See below for validation coverage on other versions.
+- Supported host: official, unmodified Pi 1.8.0 or later. Peer dependencies are `>=1.8.0`; dev dependencies are pinned to `1.8.0` to test the minimum supported version.
 - Verified on Linux and Windows, each within the scope recorded for the module in [`doc/current/validation.md`](../../doc/current/validation.md).
 - Subagents share the parent's model runtime through a guarded read of a private Pi field. A Pi upgrade can break this; such a failure is reported as `MODEL_RUNTIME_UNAVAILABLE`, and the suite never falls back to a separate runtime.
 

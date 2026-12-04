@@ -5,7 +5,7 @@
 ## Requirements
 
 - Node.js 24 or later.
-- Official, unmodified Pi **1.6.1** or later. The suite is developed and tested against 1.6.1 and follows Pi releases.
+- Official, unmodified Pi **1.8.0** or later. The suite is developed and tested against 1.8.0 and follows Pi releases.
 
 ## Install from npm
 
