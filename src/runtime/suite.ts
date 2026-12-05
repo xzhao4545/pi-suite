@@ -70,13 +70,13 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     return agents ? agents.visibleRunIds(ctx) : recordsIn(ctx.sessionManager.getBranch())
       .filter(record => visibleAgent(record, {ctx})).map(record => record.runId);
   };
-  const jobs = config.modules.jobs ? new jobApi![0].JobsModule(pi, binding, notifications, status, creatorRoots) : undefined;
+  const jobs = config.modules.jobs ? new jobApi![0].JobsModule(binding, notifications, status, creatorRoots) : undefined;
   const jobViewer = jobs ? { jobs, dock, notifications, keys: () => config.jobs } : undefined;
   if (jobs) {
     jobApi![1].registerJobTools(pi, jobs, jobViewer!, { config: () => config, tasks }); jobApi![2].registerJobsCommand(pi, jobViewer!); waits.register(jobs);
   }
   const agents = config.modules.agents ? new agentApi![0].AgentsModule(pi, binding, notifications, status, tasks) : undefined;
-  const agentJobViewer = agents ? {pi, viewer: jobViewer ?? {jobs: new jobApi![0].JobsModule(pi, binding, notifications, status, creatorRoots), dock, notifications, keys: () => config.jobs}} : undefined;
+  const agentJobViewer = agents ? {pi, viewer: jobViewer ?? {jobs: new jobApi![0].JobsModule(binding, notifications, status, creatorRoots), dock, notifications, keys: () => config.jobs}} : undefined;
   const schedules = agents ? new agentApi![4].AgentScheduler(pi, binding, agents, notifications, () => config) : undefined;
   const agentRpc = agents ? new agentApi![5].AgentRpc(pi, binding, agents, () => config) : undefined;
   const workflows = agents ? new agentApi![6].WorkflowsModule(pi, binding, notifications, dock, agents) : undefined;
@@ -108,6 +108,10 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   if (goal) {
     goalApi![1].registerGoalTools(pi, goal); goalApi![2].registerGoalCommand(pi, goal, dock, notifications); goalApi![3].registerGoalLifecycle(pi, goal);
   }
+
+  // Pi awaits same-extension handlers in registration order. Goal must clear its wait
+  // before Notifications checks admission for the user's starting batch.
+  pi.on('before_agent_start', event => notifications.beforeStart(event.messageType === 'user'));
 
   if (agents) dock.setOpen('agents', async (rowId, ctx) => {
     const current = binding.current!;
@@ -164,6 +168,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     if (!use) use = await registerSessionUse(getAgentDir(), ctx);
     await prepareClipboard(pi, ctx);
     binding.bind(ctx);
+    notifications.bind(ctx);
     observedFile = undefined; locationWarning = false;
     await rememberLocation(ctx);
     notifier.bind(ctx);
@@ -228,9 +233,10 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   });
   pi.on("agent_settled", async (event, ctx) => {
     const captured = binding.current, delivery = notifications.deliverySequence;
+    // Goal can release a delivery hold while settling, so mark the stop before awaiting it.
+    if (event.aborted) notifications.setAwaitingUser(true);
     recovery?.settled(); waits.steeringDelivered();
     await goal?.settled(event.aborted);
-    if (event.aborted) jobs?.pauseWakes();
     notifications.flush();
     if (!captured || !binding.isCurrent(captured) || ctx.sessionManager.getSessionId() !== captured.sessionId) return;
     // Goal's own commits may release the queue while settled() is awaited. By this

@@ -16,7 +16,7 @@ Each main session has one current goal, shared by all branches of that session t
 | `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. |
 | `/goal edit --tokens 200k` | Change the budget. Raise an exhausted budget, then `/goal resume`. |
 | `/goal pause` | Pause and cancel pending continuation and waits. Progress, usage and evidence are kept. |
-| `/goal resume` | Resume an unfinished goal. If Pi is busy, it reports `Goal resumed · waiting` and continues when Pi is idle. |
+| `/goal resume` | Resume an unfinished goal. If the model is working on your request, that run continues the goal right away. If Pi is busy otherwise, it reports `Goal resumed · waiting` and continues when Pi is idle. |
 | `/goal clear` | Remove the goal. |
 
 Objectives are limited to 4000 characters; for longer requirements, point to a file. The budget counts total tokens reported by the provider, including input, output and cache tokens. Without `--tokens` there is no limit.
@@ -48,7 +48,7 @@ Whether your next message also restarts automatic work depends on why the goal p
 | Budget exhausted | Handled; the goal stays paused. | Raise the budget first. |
 | Quitting Pi, or a cold start of Pi | Handled; the goal stays paused. A new Pi process never continues a goal on its own. | Restarts it. |
 
-Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a goal paused because you cancelled a question: notifications then wait and arrive together with your next message.
+Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a run you interrupted (Esc or a cancelled question): notifications then wait and arrive together with your next message or `/goal resume`; only a direct subagent's question still wakes the model.
 
 **Automatic stop.** If 5 consecutive automatic turns make no tool calls, or repeat exactly the same tool calls and results, the goal pauses with reason `no_tools` or `repeated_tools`. This is a guard against loops; it does not judge quality. Your next message restarts automatic work and resets the count.
 
@@ -62,7 +62,7 @@ The model receives the exact `goalId` in the goal context and must pass it to th
 | --- | --- |
 | `goal_complete(goalId, summary)` | Mark the goal complete. `summary` must audit each requirement with verification evidence. Completing twice is harmless and keeps the first evidence. |
 | `goal_blocked(goalId, reason, evidence, repeatedTurns)` | Pause because the same external blocker has repeated for at least 3 consecutive turns. Unfinished work is not a blocker. |
-| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | Wait for work the model has already started. `waitFor` lists 1–50 `job_`/`agent_`/`wf_` IDs; the goal resumes when all of them settle. It also resumes at the optional `resumeAfterMs` deadline (1–2147483647 ms), on a monitor event or hands-free update from a listed job, on a question from any direct subagent, or on your message. Without `waitFor`, any notification resumes it. |
+| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | Wait for work the model has already started. `waitFor` lists 1–50 `job_`/`agent_`/`wf_` IDs; the goal resumes when any of them settles. It also resumes at the optional `resumeAfterMs` deadline (1–2147483647 ms), on a monitor event or hands-free update from a listed job, on a question from any direct subagent, or on your message. Without `waitFor`, any notification resumes it. |
 
 Tool errors: `INVALID_ARGS` for blank arguments, `NOT_FOUND` for an unknown `goalId`, `NOT_RUNNING` when `goal_wait` or `goal_blocked` is called while the goal is not running automatically, and `STALE_BINDING` when the goal was edited or replaced, or the turn no longer owns it.
 

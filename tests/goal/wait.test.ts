@@ -1,40 +1,68 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
-import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import { host, complete, goalId } from "../support/host.ts";
-import { agentDir } from "../support/jobs.ts";
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from '@earendil-works/pi-ai';
+import type { Goal } from '../../src/goal/state.ts';
+import { GoalWaitResources } from '../../src/goal/wait.ts';
+import { acquireRuntime } from '../../src/jobs/runtime.ts';
+import { SessionBinding } from '../../src/runtime/binding.ts';
+import { ToolError } from '../../src/runtime/errors.ts';
+import { WaitRegistry } from '../../src/runtime/wait.ts';
+import { host, complete, goalId } from '../support/host.ts';
+import { agentDir, testShell } from '../support/jobs.ts';
 
 const lastText = (context: TranscriptContext) => {
-  const result = context.messages.findLast(message => message.role === "toolResult");
-  assert.ok(result?.role === "toolResult");
-  return result.content.map(part => part.type === "text" ? part.text : "").join("\n");
+  const result = context.messages.findLast(message => message.role === 'toolResult');
+  assert.ok(result?.role === 'toolResult');
+  return result.content.map(part => part.type === 'text' ? part.text : '').join('\n');
 };
-const jobId = (context: TranscriptContext) => /job_[a-f0-9]{8}/.exec(lastText(context))![0];
 
-test("goal_wait waitFor holds other notices until the waited job settles; settled IDs do not wait", { timeout: 30000 }, async () => {
-  const h = await host({ root: agentDir(), tools: ["job_start", "job_read"] });
-  let fast = "", slow = "";
+test('goal_wait resumes for the first listed settlement and batches unrelated results', { timeout: 15000 }, async () => {
+  const root = agentDir(), h = await host({ root });
   try {
-    h.faux.setResponses([
-      () => fauxAssistantMessage(fauxToolCall("job_start", { command: "sleep 0.3" })),
-      context => { fast = jobId(context); return fauxAssistantMessage(fauxToolCall("job_start", { command: "sleep 2" })); },
-      context => { slow = jobId(context); return fauxAssistantMessage(fauxToolCall("goal_wait", { goalId: goalId(context), reason: "slow build", waitFor: [slow] })); },
-      context => {
-        // One merged wake: held fast notice and slow result; the contract is a separate projection.
-        const wake = JSON.stringify(context.messages.filter(message => message.role === "user"));
-        assert.match(wake, new RegExp(`${slow} completed`)); assert.match(wake, new RegExp(`${fast} completed`));
-        return fauxAssistantMessage(fauxToolCall("goal_wait", { goalId: goalId(context), reason: "fast", waitFor: [fast] }));
-      },
-      context => { assert.match(lastText(context), /^Not waiting: every waitFor object has already settled/); return complete(context); },
-    ]);
-    await h.session.prompt("/goal Wait for the slow build"); await h.idle();
-    assert.equal(h.faux.state.callCount, 3); assert.deepEqual(h.goal()?.waitFor, [slow]);
-    await sleep(800);
-    assert.equal(h.faux.state.callCount, 3, "the fast job's notice does not end a waitFor wait");
-    assert.match(h.statuses.get("goal") ?? "", /^⏳ goal \d+:\d{2}(?::\d{2})?$/);
-    const deadline = Date.now() + 15000;
-    while (h.goal()?.status !== "completed" && Date.now() < deadline) { await sleep(50); await h.idle(); }
-    assert.equal(h.faux.state.callCount, 5); assert.equal(h.goal()?.status, "completed");
+    const runtime = acquireRuntime(root);
+    assert.equal(runtime.mode, 'active');
+    const jobs = runtime.manager, ownerSessionId = h.session.sessionManager.getSessionId();
+    const start = () => jobs.start({ command: 'read line; echo done', cwd: root, ownerSessionId, anchorEntryId: null }, testShell());
+    const unrelated = (await start()).id, slow = (await start()).id, fast = (await start()).id;
+    const finish = async (id: string) => { jobs.endInput(id); await jobs.wait(id); };
+    const woke = Promise.withResolvers<TranscriptContext>();
+    const waitFor = [slow, fast];
+    const wait = (context: TranscriptContext) => fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(context), reason: 'First build result', waitFor }));
+    let response = '';
+    h.faux.setResponses([wait, context => { woke.resolve(context); return wait(context); }, context => {
+      response = lastText(context); return complete(context);
+    }]);
+    await h.session.prompt('/goal Read the first build result'); await h.idle();
+    assert.deepEqual(h.goal()?.waitFor, waitFor);
+    await finish(unrelated); await h.idle();
+    assert.equal(h.faux.state.callCount, 1, 'an unlisted settlement stays queued');
+    await finish(fast);
+    const wake = JSON.stringify((await woke.promise).messages.filter(message => message.role === 'user'));
+    await h.idle();
+    assert.equal(jobs.peek(slow).state, 'running', 'the second job is not required to settle');
+    assert.match(wake, new RegExp(`${fast} completed`)); assert.match(wake, new RegExp(`${unrelated} completed`));
+    assert.match(response, new RegExp(`^Not waiting: already settled \\(${fast}\\)`));
+    assert.equal(h.faux.state.callCount, 3); assert.equal(h.goal()?.status, 'completed');
   } finally { await h.dispose(); }
+});
+
+test('restored waits ignore missing history IDs while a queryable object is pending', () => {
+  const binding = new SessionBinding(), waits = new WaitRegistry();
+  binding.bind({ sessionManager: { getSessionId: () => 'wait-fixture' } } as ExtensionContext);
+  const historical = 'job_deadbeef', live = 'job_abcdef01';
+  let settled = false, wakes = 0, listener: (() => void) | undefined;
+  waits.register({ prefix: 'job_', settlement(id) {
+    if (id === historical) throw new ToolError('HISTORY_READ_ONLY', 'Job is not controlled by this Pi process', id);
+    return { id, settled, state: settled ? 'completed' : 'running', summary: '' };
+  }, subscribe(callback) { listener = callback; return () => { listener = undefined; }; }, unread: () => [], consume() {} });
+  const resources = new GoalWaitResources(binding, waits), wake = () => { wakes++; };
+  const goal: Goal = { id: 'goal', revision: 0, text: 'Wait for results', status: 'active', automatic: true,
+    usedTokens: 0, elapsedMs: 0, turns: 0, progress: '', waiting: 'jobs', waitFor: [historical, live] };
+  resources.arm(goal, wake);
+  assert.equal(wakes, 0, 'an unavailable historical job is not a new settlement');
+  settled = true; listener!();
+  assert.equal(wakes, 1);
+  resources.arm({ ...goal, waitFor: [historical] }, wake);
+  assert.equal(wakes, 2, 'a list with no observable objects cannot wait indefinitely');
 });

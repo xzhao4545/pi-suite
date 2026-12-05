@@ -15,13 +15,14 @@ function fixture() {
   const sent: string[] = [], entries: unknown[] = [];
   const pi = { appendEntry: (...args: unknown[]) => entries.push(args), sendMessage: (message: { content: string }) => sent.push(contentText(message.content)) } as unknown as ExtensionAPI;
   const notifications = new Notifications(pi, binding), status = new StatusPublisher(new Dock());
-  const ctx = { isIdle: () => false, hasPendingMessages: () => false, abort() {},
+  let controller: AbortController;
+  const ctx = { isIdle: () => false, hasPendingMessages: () => false, abort: () => controller?.abort(), get signal() { return controller?.signal; },
     sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined, getEntries: () => [] },
     ui: { setStatus: (key: string, text?: string) => statuses.set(key, text), notify() {} },
   } as unknown as ExtensionContext;
   binding.bind(ctx); status.bind(ctx.ui, { goal: 'status', agents: 'status', jobs: 'status' });
   const g = new GoalManager(pi, binding, notifications, status, new WaitRegistry());
-  const run = async (user = true) => { await g.beforeStart(user); await g.startRun(ctx); };
+  const run = async (user = true) => { controller = new AbortController(); await g.beforeStart(user); await g.startRun(ctx); };
   return { g, binding, notifications, ctx, run, statuses, sent, entries, sessionId };
 }
 const event = { outcome: 'completed', continue: false, entries: [], context: { pendingMessages: [] } } as unknown as AgentBeforeSettleEvent;

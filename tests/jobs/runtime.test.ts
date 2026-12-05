@@ -30,7 +30,7 @@ async function until(check: () => boolean): Promise<void> {
 }
 function moduleFor(pi: ExtensionAPI): JobsModule {
   const binding = new SessionBinding();
-  return new JobsModule(pi, binding, new Notifications(pi, binding), new StatusPublisher(new Dock()));
+  return new JobsModule(binding, new Notifications(pi, binding), new StatusPublisher(new Dock()));
 }
 
 test('the Jobs Dock ticks while a quiet job runs and stops polling once it settles', { timeout: 15000 }, async t => {

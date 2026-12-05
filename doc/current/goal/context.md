@@ -22,7 +22,7 @@
 - 目标模块不在 `context` 钩子里过滤历史，不替换历史末尾，不改系统提示，也不改 Provider 请求体。较早的目标消息保留在历史中，语义由最新一条覆盖。
 - Pi 1.5.0 在两种上下文钩子之后应用强制系统提示，并把系统节合并到新的开头。目标说明是会话消息，不受这一步影响。
 - 已发送的历史前缀保持不变，只在末尾追加，便于 Provider 的前缀缓存。本地用真实 Responses 序列化器核对过：正常续跑保留整个前次 input 前缀以及系统、工具与缓存键。实际命中率取决于服务端，不作保证。
-- 压缩会移除旧的目标说明。压缩后从当前状态补发：普通启动通过 `before_agent_start` 返回；压缩重试与工具之间的阈值压缩通过宿主 steering，在宿主已安排的下一次请求前送达。补发说明不会为此唤醒已完成或正在等待的目标。
+- 压缩会移除旧的目标说明。压缩后按当前运行的实际权限（`contextView`）补发，与工具调用的权限判断一致：普通启动通过 `before_agent_start` 返回；压缩重试与工具之间的阈值压缩通过宿主 steering，在宿主已安排的下一次请求前送达。补发说明不会为此唤醒已完成或正在等待的目标。
 - 只在启动和压缩这两个时机检查宿主的模型视图（`buildSessionProjection`），不逐请求扫描会话文件。
 
 ## 自动续跑请求
@@ -37,6 +37,8 @@
 `pi-suite:notification` 消息的正文由文本块组成。`details.notificationVersion` 为 1，`details.segments` 与正文块一一对应，记录每块的 `requestId` 和 `source`：`goal-continuation`、`event`，或不唤醒模型的 `reminder`。事件的具体来源由 `requestId` 区分，`details` 不重复保存正文。Tasks 提醒也使用这种消息，在自然的 `turn_end` 追加且不请求继续，频率见 [任务提醒](../tasks/operations.md#提醒)。
 
 `/goal resume` 成功后保存一条可见的 `pi-suite:goal-resume` 条目，`data.summary` 与 `data.text` 只有一行结果。该条目不进入模型上下文，也不触发请求。命令在共享通知暂停期间写入条目，然后才放行继续请求。完整状态用 `/goal status` 查看。
+
+运行中执行 `/goal resume` 时，若宿主正在运行本目标的请求且未中止，这次运行原地升级为 `execute` 并同步控制版本，取消已排的续跑请求，由这次运行在正常结算边界续跑。新的 goal-control 通过 steering 在下一次请求前送达；steer 已出队但未写入历史时发生压缩，送达时按最新状态刷新这条消息，不另发一条。
 
 ## 自动停跑
 

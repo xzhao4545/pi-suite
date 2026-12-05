@@ -21,7 +21,7 @@ test('history clear joins saved logs, rejects occupied records and keeps late co
   const root = agentDir(), binding = new SessionBinding(), dock = new Dock(), status = new StatusPublisher(dock);
   let ctx!: ExtensionContext, view!: JobsModule, notifications!: Notifications;
   const h = await host({root, extend: pi => {
-    notifications = new Notifications(pi, binding); view = new JobsModule(pi, binding, notifications, status);
+    notifications = new Notifications(pi, binding); view = new JobsModule(binding, notifications, status);
     pi.on('session_start', (_event, context) => { ctx = context; binding.bind(ctx); });
   }});
   const runtime = acquireRuntime(root); assert.equal(runtime.mode, 'active');
@@ -60,7 +60,6 @@ test('history clear joins saved logs, rejects occupied records and keeps late co
       if (job.id !== ended.id) return save.call(this, job);
       const work = removed.promise.then(() => save.call(this, job)); lateSaves.push(work); return work;
     };
-    jobs.quietWakes.add(ended.id);
     const clearing = jobs.clear(ended.id, ended.workspace); await entered.promise;
     assert.equal(jobs.hasOccupancy(), true);
     assert.equal(notifications.has(owner.ownerSessionId, `job:${ended.id}`), true);
@@ -69,7 +68,6 @@ test('history clear joins saved logs, rejects occupied records and keeps late co
     release.resolve(); await clearing; await Promise.all(lateSaves);
     assert.equal(lateSaves.length, 0); assert.equal(existsSync(store.directory(ended)), false);
     assert.equal(notifications.has(owner.ownerSessionId, `job:${ended.id}`), false);
-    assert.equal(jobs.quietWakes.has(ended.id), false);
     assert.throws(() => jobs.peek(ended.id), /HISTORY_READ_ONLY/);
     JobStore.prototype.save = save; JobStore.prototype.remove = remove;
 

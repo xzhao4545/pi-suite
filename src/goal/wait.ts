@@ -13,13 +13,16 @@ export class GoalWaitResources {
     this.watch?.(); this.watch = undefined;
   }
   private done(ids: string[]): boolean {
-    // After restart history-only objects cannot settle in this process. Only those explicit
-    // registry errors release the wait; unexpected failures remain visible.
-    const states = ids.map(id => {
-      try { return this.waits.settlement(id); }
-      catch (error) { if (error instanceof ToolError) return undefined; throw error; }
+    // Missing or history-only IDs cannot produce a new settlement. Keep waiting on any
+    // queryable IDs, but release the goal if nothing in the list can still be observed.
+    const states = ids.flatMap(id => {
+      try { return [this.waits.settlement(id)]; }
+      catch (error) {
+        if (error instanceof ToolError && (error.code === 'NOT_FOUND' || error.code === 'HISTORY_READ_ONLY')) return [];
+        throw error;
+      }
     });
-    return states.every(state => !state || state.settled) || states.some(state => state?.question);
+    return !states.length || states.some(state => state.settled || state.question);
   }
   arm(goal: Goal | undefined, wake: () => void): void {
     this.disarm();

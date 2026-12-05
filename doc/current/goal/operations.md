@@ -10,7 +10,7 @@
 | `/goal edit <文本>` | 修改正文并递增 `revision`；中止属于旧修订的在途运行，目标 active 时重新安排继续 |
 | `/goal edit --tokens 200k` | 修改预算；已达上限时立即暂停，调高后用 resume 恢复 |
 | `/goal pause` | 暂停（`manual`）：停止自动续跑，取消待交付的继续与等待，中止本目标的在途运行；保留目标、证据、错误、用量与耗时 |
-| `/goal resume` | 恢复未完成的目标，预算已耗尽时拒绝。结果为 `Goal resumed`；已在运行时为 `Goal already running`；宿主正忙时为 `Goal resumed · waiting`，不会并行启动第二个主模型请求 |
+| `/goal resume` | 恢复未完成的目标，预算已耗尽时拒绝。结果为 `Goal resumed`；当前运行已持有执行权限且没有等待时为 `Goal already running`；宿主正忙且无法接管当前运行时为 `Goal resumed · waiting`，不会并行启动第二个主模型请求。宿主正在运行本目标的请求（未中止）时，这次运行原地升级为 `execute`，结果为 `Goal resumed`，见 [请求与续跑](context.md#自动续跑请求) |
 | `/goal clear` | 删除目标并中止其在途运行；保留一个空状态，防止再次从旧会话条目导入 |
 
 - 目标正文最长 4000 字符，更长的要求可以写在文件里再引用。预算为正整数，省略时不限。
@@ -48,10 +48,10 @@
 `goal_wait` 只用于等待已经安排好的外部工作。目标在以下任一情况恢复：
 
 - 用户发来消息，或任一直接子代理提问（`agent:<id>:<runId>:ask`），或 `resumeAfterMs` 到期。
-- 给了 `waitFor`（1–50 个 `job_`、`agent_`、`wf_` ID）时：所列对象全部结算，或其中某个 job 产生 monitor 事件（`job:<id>:monitor`）或 hands-free 更新（`job:<id>:update`）。其他通知排队，恢复时一起送达。
+- 给了 `waitFor`（1–50 个 `job_`、`agent_`、`wf_` ID）时：所列任一对象结算，或其中某个 job 产生 monitor 事件（`job:<id>:monitor`）或 hands-free 更新（`job:<id>:update`）。其他通知排队，恢复时一起送达。
 - 没给 `waitFor` 时：任何通知都会恢复。
 
-调用时已结算的 ID 列在结果里；全部已结算时直接返回，不进入等待。不存在的 ID 报错；Pi 重启后只剩历史记录的 ID 不再阻挡恢复。
+调用时任一所列对象已结算就直接返回，列出已结算的 ID，不进入等待。不存在的 ID 报错。Pi 重启后只剩历史记录的 ID 无法再结算，不计为结算；列表里还有可查询对象时继续等它们，全部不可查询时目标恢复。
 
 普通的未完成工作不能用 `goal_blocked` 或 `goal_wait` 代替推进。`goal_complete` 的事实验收由模型逐项完成，工具只校验参数和权限。
 

@@ -262,7 +262,7 @@ job 结算后，满足下列条件时经共享 Notifications 投递一次结果�
 
 - 结果通知包含首行、显示名、outputPreview、error，以及 job_read 入口；completionReason 为 quiet 时说明静默终止不代表任务成功。
 - wait 或 job_stop 已返回的结算会撤销该通知。
-- 用户按 Esc 中止回复后，本会话尚未通知的活动 job 不再自动唤醒模型，结果、monitor 事件和 hands-free 更新随下一条用户消息送达。
+- 运行中止后的等待用户规则对结果、monitor 事件和 hands-free 更新同样生效，见 [通知投递](../runtime/index.md#通知投递)。
 - 解绑会话时撤销本绑定排队的通知；新的绑定重新排队尚未送达的项。
 - 浏览 /jobs 或终端视图期间暂缓通知，关闭后合并送达。
 

@@ -107,6 +107,8 @@ test('settled skips unknown focus, abort, non-TUI, and Goals waiting on jobs; co
     assert.deepEqual(h.writes, []);
     h.faux.setResponses([ctx => fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(ctx), reason: 'Waiting for jobs', resumeAfterMs: 60_000 }))]);
     await h.session.prompt('/goal Wait without the user'); await h.idle();
+    assert.deepEqual(h.writes, [], 'the command alone does not wake an aborted session');
+    await h.session.prompt('Proceed and wait for the jobs'); await h.idle();
     assert.equal(h.goal()?.waiting, 'jobs'); assert.deepEqual(h.writes, []);
     h.faux.setResponses([complete]);
     await h.session.prompt('/goal resume'); await h.idle();

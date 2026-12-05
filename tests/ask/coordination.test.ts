@@ -29,7 +29,7 @@ function waitFor(subscribe: (listener: () => void) => () => void, condition: () 
 }
 function answer(view: AskView) { view.handleInput('\r'); view.handleInput('\r'); }
 
-test('native asks hold real child questions and job completion; only system cancellation requires user input and each wake merges once', { timeout: 15000 }, async () => {
+test('native asks hold real child questions and job completion; child questions can wake a cancelled goal without resuming it', { timeout: 15000 }, async () => {
   for (const outcome of ['answered', 'skipped', 'timed_out', 'cancelled'] as const) {
     const root = agentDir(), command = 'read line; echo COORDINATED_DONE';
     let ctx!: ExtensionContext, dock!: Dock;
@@ -71,9 +71,12 @@ test('native asks hold real child questions and job completion; only system canc
         case 1:
           jobId = /job_[a-f0-9]{8}/.exec(toolText(context))![0];
           return fauxAssistantMessage(fauxToolCall('ask_user', { question: 'gate', defaultAnswer: 'approved', timeoutMs: outcome === 'timed_out' ? 20 : 0 }));
-        case 2: gateResult = toolText(context); return fauxAssistantMessage('Read the queued background work');
+        case 2:
+          gateResult = toolText(context);
+          if (outcome === 'cancelled') wake = userText(context);
+          return fauxAssistantMessage('Read the queued background work');
         case 3:
-          wake = userText(context);
+          if (outcome !== 'cancelled') wake = userText(context);
           // Sequential native tools preserve question order; the second deadline starts
           // when its view appears, while both real children remain waiting for the parent.
           return fauxAssistantMessage([
@@ -107,11 +110,11 @@ test('native asks hold real child questions and job completion; only system canc
       else if (outcome === 'skipped') gate.handleInput('\x1b');
       else if (outcome === 'timed_out') gate.render(80);
       else {
-        gate.cancel();
-        await h.idle();
+        await h.session.abort(); await h.idle();
         assert.equal(h.goal()?.status, 'paused'); assert.equal(h.goal()?.reason?.wait?.waiting, 'user'); assert.equal(h.goal()?.automatic, false);
-        assert.equal(rootCalls, 2); assert.equal(notices().length, 1);
-        assert.ok(runs.every(run => run.record.state === 'waiting'));
+        assert.ok(h.session.sessionManager.getBranch().some(entry => entry.type === 'custom' && entry.customType === 'pi-suite:await-user'));
+        assert.equal(rootCalls, 3); assert.equal(notices().length, 2);
+        assert.ok(runs.every(run => run.record.state === 'waiting' && run.question?.seen === true));
         resumed = h.session.prompt('Continue with my explicit answer');
       }
       await childReady.promise;

@@ -35,7 +35,7 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
     assigned: run.record.taskId && run.parent.taskStore ? { id: run.record.taskId, generation: run.record.taskGeneration, store: run.parent.taskStore } : undefined }) : undefined;
   const agents = new AgentsModule(pi, binding, notices, status, tasks, run, manager);
   const creatorRoots = () => binding.current ? agents.visibleRunIds(binding.current.ctx) : [];
-  const jobs = config.modules.jobs ? new JobsModule(pi, binding, notices, status, creatorRoots) : undefined;
+  const jobs = config.modules.jobs ? new JobsModule(binding, notices, status, creatorRoots) : undefined;
   const ask = { ask: (params: AskParams, _ctx: unknown, _config: unknown, signal?: AbortSignal) => askParent(run, params, config.ask.timeout, manager.changed, signal) };
   registerBoundTool(pi, { ...askRenderers('Ask parent'), name: 'ask_user', label: 'Ask parent', parameters: askSchema, executionMode: 'sequential',
     description: 'Ask your direct parent and wait for an answer. A timeout or cancellation is never consent; it ends this run without an answer.',
@@ -55,7 +55,7 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
   if (run.type.allowedSubagents && !run.isolated && run.record.ancestors.length + 1 < config.agents.maxDepth) {
     // Turning off job tools does not erase jobs created before reload. This unbound
     // facade reads the same process owner without registering tools or notifications.
-    registerAgentTools(pi, agents, waits, () => loadConfig(run.configCwd), undefined, jobs ?? new JobsModule(pi, binding, notices, status));
+    registerAgentTools(pi, agents, waits, () => loadConfig(run.configCwd), undefined, jobs ?? new JobsModule(binding, notices, status));
   }
   waits.register(agents); registerWait(pi, waits);
   let use: SessionUse | undefined;

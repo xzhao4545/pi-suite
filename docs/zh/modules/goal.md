@@ -16,7 +16,7 @@
 | `/goal edit <文本>` | 修改目标文本。为旧文本运行的轮次会被中止。 |
 | `/goal edit --tokens 200k` | 修改预算。预算耗尽时先提高预算，再执行 `/goal resume`。 |
 | `/goal pause` | 暂停，并取消待执行的续跑和等待。进度、用量和证据保留。 |
-| `/goal resume` | 恢复未完成的目标。Pi 忙碌时显示 `Goal resumed · waiting`，空闲后继续。 |
+| `/goal resume` | 恢复未完成的目标。模型正在处理你的请求时，这次运行立即接着执行目标；Pi 因其他原因忙碌时显示 `Goal resumed · waiting`，空闲后继续。 |
 | `/goal clear` | 清除目标。 |
 
 目标文本最长 4000 个字符；需求更长时可以引用文件。预算统计 provider 报告的总 token 数，包括输入、输出和缓存 token。不带 `--tokens` 时没有上限。
@@ -48,7 +48,7 @@
 | 预算耗尽 | 照常处理，目标保持暂停。 | 需先提高预算。 |
 | 退出 Pi，或 Pi 冷启动 | 照常处理，目标保持暂停。新的 Pi 进程从不自行继续目标。 | 恢复。 |
 
-后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。目标暂停期间通知照常送达，模型在不带目标工具的一轮中处理它们。例外是因为你取消了询问而暂停的目标：这时通知会等到你发出下一条消息时一起送达。
+后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。目标暂停期间通知照常送达，模型在不带目标工具的一轮中处理它们。例外是被你中断的运行（按 Esc 或取消询问）：这时通知会等到你发出下一条消息或执行 `/goal resume` 时一起送达，只有直接子代理的提问仍会唤醒模型。
 
 **自动停跑。** 如果连续 5 个自动轮没有工具调用，或工具调用与结果完全重复，目标以 `no_tools` 或 `repeated_tools` 原因暂停。这是防止死循环的保护，不评判工作质量。你的下一条消息会恢复自动续跑并重新计数。
 
@@ -62,7 +62,7 @@
 | --- | --- |
 | `goal_complete(goalId, summary)` | 标记目标完成。`summary` 必须逐项审计每条要求并给出验证证据。重复完成无副作用，保留第一次的证据。 |
 | `goal_blocked(goalId, reason, evidence, repeatedTurns)` | 同一外部障碍连续至少 3 轮出现时暂停目标。未完成的工作不算阻塞。 |
-| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | 等待模型已经启动的工作。`waitFor` 列出 1–50 个 `job_`/`agent_`/`wf_` ID，全部结束时目标恢复。可选的 `resumeAfterMs` 期限（1–2147483647 毫秒）到达、所列 job 的监视器事件或 hands-free 更新、任一直接子代理提问，或你发送消息，也会恢复目标。不带 `waitFor` 时，任何通知都会恢复目标。 |
+| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | 等待模型已经启动的工作。`waitFor` 列出 1–50 个 `job_`/`agent_`/`wf_` ID，任一结束时目标恢复。可选的 `resumeAfterMs` 期限（1–2147483647 毫秒）到达、所列 job 的监视器事件或 hands-free 更新、任一直接子代理提问，或你发送消息，也会恢复目标。不带 `waitFor` 时，任何通知都会恢复目标。 |
 
 工具错误：参数为空时为 `INVALID_ARGS`，`goalId` 未知时为 `NOT_FOUND`，目标未在自动续跑时调用 `goal_wait` 或 `goal_blocked` 为 `NOT_RUNNING`，目标已被编辑或替换、或本轮不再拥有该目标时为 `STALE_BINDING`。
 

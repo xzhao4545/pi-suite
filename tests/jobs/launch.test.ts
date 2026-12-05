@@ -107,7 +107,7 @@ export default pi => {
     })) as ExtensionUIContext['custom']})});
   const runtime = acquireRuntime(root); assert.equal(runtime.mode, 'active'); if (runtime.mode !== 'active') assert.fail('Jobs unavailable');
   const jobs = runtime.manager, binding = new SessionBinding(); binding.bind(ctx);
-  const notices = new Notifications(pi, binding), dock = new Dock(), facade = new JobsModule(pi, binding, notices, new StatusPublisher(dock));
+  const notices = new Notifications(pi, binding), dock = new Dock(), facade = new JobsModule(binding, notices, new StatusPublisher(dock));
   const received = () => JSON.parse(readFileSync(capture, 'utf8')) as {prompt: string; messages: string[]; calls: number};
   const until = async (predicate: () => boolean) => {
     const deadline = Date.now() + 6000;

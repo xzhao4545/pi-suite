@@ -1,6 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { GoalManager } from './manager.ts';
-import { goalInstruction } from './context.ts';
 
 export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): void {
   pi.on('before_agent_start', async (event, ctx) => {
@@ -8,7 +7,7 @@ export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): v
     // Stop generating the legacy named section. Existing historical system text
     // stays intact; the latest persistent Goal message supersedes its permission.
     delete event.systemPromptOptions.sections['pi-suite-goal'];
-    const message = goalInstruction(ctx, manager.goal, manager.contextView(ctx)?.access ?? 'none', manager.control);
+    const message = manager.instruction(ctx);
     return message ? { message } : undefined;
   });
   pi.on('input', event => { if (event.source !== 'extension') manager.activity.reset(); });
@@ -29,9 +28,7 @@ export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): v
     // Pi polls steering before their already-arranged next request. Never steer an
     // idle completed goal or an arranged wait merely to rebuild its description.
     if (event.willRetry || event.reason === 'threshold' && manager.goal?.status === 'active' && !manager.goal.waiting) {
-      const access = manager.goal?.status === 'active' && manager.goal.automatic ? 'execute' : manager.contextView(ctx)?.access ?? 'none';
-      const message = goalInstruction(ctx, manager.goal, access, manager.control);
-      if (message) pi.sendMessage(message, { deliverAs: 'steer' });
+      manager.steerInstruction(ctx);
     }
   });
   pi.on('session_compact_failed', event => manager.compactFailed(event.errorMessage));

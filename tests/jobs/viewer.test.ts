@@ -26,7 +26,7 @@ test('/jobs opens command/output directly, Esc preserves list identity/filter, a
   const root = agentDir(), binding = new SessionBinding(), dock = new Dock();
   let api!: ExtensionAPI, ctx!: ExtensionContext, module!: JobsModule, notices!: Notifications;
   const h = await host({root, persisted: true, extend: pi => {
-    api = pi; notices = new Notifications(pi, binding); module = new JobsModule(pi, binding, notices, new StatusPublisher(dock));
+    api = pi; notices = new Notifications(pi, binding); module = new JobsModule(binding, notices, new StatusPublisher(dock));
     pi.on('session_start', (_event, context) => {ctx = context; binding.bind(context);});
   }});
   const handle = acquireRuntime(root); if (handle.mode !== 'active') assert.fail('expected execution runtime');

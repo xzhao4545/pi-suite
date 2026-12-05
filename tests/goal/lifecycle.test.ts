@@ -81,7 +81,7 @@ test("host retry succeeds without suite retry; exhausted retries persist final f
   } finally { await h.dispose(); }
 });
 
-test("Esc preserves the goal, foreign work cannot resume it, and explicit resume completes", { timeout: 15000 }, async () => {
+test("Esc preserves the goal and explicit resume wakes it without a user message, including after reload", { timeout: 15000 }, async () => {
   const h = await host();
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   try {
@@ -99,7 +99,47 @@ test("Esc preserves the goal, foreign work cannot resume it, and explicit resume
     assert.equal(h.goal()?.automatic, false); assert.equal(h.faux.state.callCount, 2);
     h.faux.setResponses([complete]); await h.session.prompt("/goal resume"); await h.idle();
     assert.equal(h.goal()?.status, "completed"); assert.equal(h.faux.state.callCount, 3);
+    await h.session.reload();
+    h.faux.setResponses([complete]); await h.session.prompt('/goal Start another goal after reload'); await h.idle();
+    assert.equal(h.goal()?.status, 'completed'); assert.equal(h.faux.state.callCount, 4, 'reload must not restore the old stop');
   } finally { release.resolve(); await h.dispose(); }
+});
+
+test('resuming a completion-only run grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
+  const h = await host({ compact: true, keepRecentTokens: 0, contextWindow: 12000, reserveTokens: 2000, extend: pi => {
+    pi.on('session_before_compact', event => ({ compaction: { summary: 'Compacted safely',
+      firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } }));
+  } });
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let starts = 0, compacted = false;
+  const off = h.session.subscribe(event => {
+    if (event.type === 'agent_start') starts++;
+    if (event.type === 'compaction_end' && event.reason === 'threshold' && event.result) compacted = true;
+  });
+  try {
+    const wait = (context: Parameters<typeof goalId>[0]) => fauxAssistantMessage(fauxToolCall('goal_wait', {
+      goalId: goalId(context), reason: 'External work',
+    }));
+    h.faux.setResponses([wait, async context => {
+      assert.equal(goalView(context).access, 'complete');
+      started.resolve(); await release.promise;
+      return fauxAssistantMessage('progress '.repeat(4200));
+    }, context => {
+      assert.equal(goalView(context).access, 'execute');
+      assert.ok(compacted, 'the threshold compaction runs before the resumed request');
+      assert.equal(starts, 2, 'the resumed request belongs to the same low-level run');
+      return wait(context);
+    }]);
+    await h.session.prompt('/goal Audit and continue'); await h.idle();
+    await h.session.prompt('/goal pause');
+    const audit = h.session.prompt('Audit current progress'); await started.promise;
+    await h.session.prompt('/goal resume');
+    release.resolve(); await audit; await h.idle();
+    const result = h.session.messages.findLast(message => message.role === 'toolResult' && message.toolName === 'goal_wait');
+    assert.ok(result?.role === 'toolResult' && !result.isError);
+    assert.equal(h.goal()?.waiting, 'jobs');
+    assert.equal(h.faux.state.callCount, 3, 'goal_wait stops without an extra resume wake');
+  } finally { release.resolve(); off(); await h.dispose(); }
 });
 
 test("Esc skips a native ask without consent and the same goal turn continues", { timeout: 15000 }, async () => {

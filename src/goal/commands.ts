@@ -40,15 +40,17 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
       if (!trimmed || trimmed === "status") { await details(ctx); return; }
       if (trimmed === "pause") { await manager.pause(ctx); return; }
       if (trimmed === 'resume') {
-        // Hold control delivery until the explicit result is stored. The display message never
-        // triggers execution; the existing requestId queue owns the one continuation.
+        // Commit the resume receipt before either steering the current run or letting
+        // the notification queue trigger a new one.
         const release = notifications.hold();
         try {
           const result = await manager.resume();
+          notifications.setAwaitingUser(false);
           const summary = result === 'running' ? 'Goal already running' : result === 'waiting_host' ? 'Goal resumed · waiting' : 'Goal resumed';
           // A custom message is deferred until turn_end while streaming. This receipt is
           // display-only, so an entry can appear immediately without entering model history.
           pi.appendEntry(GOAL_RESUME, { resumeVersion: 1, summary, text: summary } satisfies ResumeDetails & { summary: string });
+          if (result === 'resumed_in_place') manager.steerInstruction(ctx);
         } finally { release(); }
         return;
       }

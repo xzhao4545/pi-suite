@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from 'node:util';
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../../src/runtime/config.ts";
 import { SessionBinding } from "../../src/runtime/binding.ts";
 import { Notifications } from "../../src/runtime/notifications.ts";
@@ -50,6 +50,50 @@ test("binding revocation fences wakeups; blocked notifications coalesce without 
   assert.equal(binding.isCurrent(old), false); assert.deepEqual(sent, []);
   idle = false; binding.bind(ctx("a")); notifications.flush(); assert.deepEqual(sent, []);
   idle = true; notifications.flush(); notifications.flush(); assert.deepEqual(sent, ["new"]);
+});
+
+test('notifications wait after Esc, except for child questions, and join the next user request after rebinding', () => {
+  const sessionManager = SessionManager.inMemory(), sessionId = sessionManager.getSessionId();
+  const user = (content: string) => sessionManager.appendMessage({ role: 'user', content, timestamp: Date.now() });
+  const binding = new SessionBinding(), sent: Parameters<ExtensionAPI['sendMessage']>[] = [];
+  const pi = { sendMessage: (...args) => { sent.push(args); },
+    appendEntry: (type, data) => { sessionManager.appendCustomEntry(type, data); } } as ExtensionAPI;
+  let idle = false, notices = new Notifications(pi, binding);
+  const ctx = { sessionManager, isIdle: () => idle, hasPendingMessages: () => false } as unknown as ExtensionContext;
+  const bind = () => { binding.bind(ctx); notices.bind(ctx); notices.flush(); };
+  user('Start work'); bind();
+  notices.enqueue(sessionId, 'agent:a:result', 'Already queued');
+  notices.setAwaitingUser(true); notices.setAwaitingUser(true);
+  idle = true; notices.flush();
+  assert.equal(sent.length, 0, 'abort must not deliver existing work');
+  assert.equal(sessionManager.getBranch().filter(entry => entry.type === 'custom' && entry.customType === 'pi-suite:await-user').length, 1);
+  notices.enqueue(sessionId, 'workflow:result', 'Arrived after Esc');
+  assert.equal(sent.length, 0, 'late work must not wake the model');
+  assert.equal(notices.beforeSettle({ type: 'agent_before_settle', outcome: 'completed', entries: [], continue: false,
+    context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true } }), undefined);
+  notices.enqueue(sessionId, 'agent:b:ask', 'Child question');
+  assert.deepEqual(sent.map(([message, options]) => [(message.content as { text: string }[]).map(part => part.text), options]),
+    [[['Already queued', 'Arrived after Esc', 'Child question'], { triggerTurn: true, deliverAs: 'followUp' }]]);
+  assert.equal(notices.beforeStart(false), undefined);
+  notices.enqueue(sessionId, 'job:after-question', 'Still waiting');
+  assert.equal(sent.length, 1, 'a question-triggered turn does not lift the hold');
+
+  notices = new Notifications(pi, binding); bind();
+  let delivered = 0;
+  notices.enqueue(sessionId, 'schedule:failed', 'Old failure', () => assert.fail('replaced notice delivered'));
+  notices.enqueue(sessionId, 'schedule:failed', 'Schedule failed', () => { delivered++; });
+  const view = { title: 'Job complete' };
+  notices.enqueue(sessionId, 'job:finished', 'Job finished', () => { delivered++; }, 'event', view);
+  assert.equal(sent.length, 1, 'the new binding restores the hold from history');
+  assert.deepEqual(notices.beforeStart(true), { message: { customType: 'pi-suite:notification', display: true,
+    content: [{ type: 'text', text: 'Schedule failed' }, { type: 'text', text: 'Job finished' }],
+    details: { notificationVersion: 1, segments: [
+      { requestId: 'schedule:failed', source: 'event' }, { requestId: 'job:finished', source: 'event', view },
+    ] } } });
+  assert.equal(delivered, 2); assert.equal(notices.deliverySequence, 1); assert.equal(sent.length, 1);
+  user('Continue work'); bind();
+  notices.enqueue(sessionId, 'job:later', 'Finished after user input');
+  assert.equal(sent.length, 2, 'the newer user message supersedes the marker on rebind');
 });
 
 test("status publishing deduplicates IDs, clears old bindings and honors status/dock placement", () => {

@@ -77,6 +77,8 @@
 | `ask_user` 返回 `skipped` | 目标保持 `active`，本轮继续；已有答案不代表同意 |
 | `ask_user` 返回 `timed_out` | 目标保持 `active`，自动答案作为推荐方案继续，不代表授权 |
 | `ask_user` 返回 `cancelled` | 暂停为 `cancelled`，`reason.wait` 记录等待用户 |
+
+中止结束的运行（含上表的 Esc 与询问取消）之后，通知随用户的下一条消息送达，见 [通知投递](../runtime/index.md#通知投递)。
 | `goal_wait` | `waiting_jobs`，外部事件或期限到达后继续 |
 | `/goal pause`、`goal_complete`、预算耗尽 | 暂停或完成；取消待交付的继续请求与等待期限 |
 | 退出 Pi（quit） | 未完成目标暂停为 `shutdown`，`previous` 保留原暂停原因；保留错误、进度、用量与耗时 |

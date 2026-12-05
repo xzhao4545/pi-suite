@@ -1,4 +1,4 @@
-import type { AgentBeforeSettleEvent, BoundaryResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEvent, BeforeAgentStartEventResult, BoundaryResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { SessionBinding } from "./binding.ts";
 
@@ -8,6 +8,7 @@ type Source = "event" | "goal-continuation" | "reminder";
 export type NotificationView = { title: string; state?: string; meta?: string[]; body?: string };
 type Pending = { text: string; source: Source; delivered?: () => void; view?: NotificationView };
 type Segment = { requestId: string; source: Source; view?: NotificationView };
+const AWAIT_USER = 'pi-suite:await-user';
 export type NotificationDetails = { notificationVersion: 1; segments: Segment[] };
 // Direct child questions can wake a parent even when ordinary results must wait.
 export const isQuestion = (requestId: string): boolean => requestId.startsWith("agent:") && requestId.endsWith(":ask");
@@ -17,13 +18,31 @@ export class Notifications {
   private admission: (requestIds: string[]) => boolean = () => true;
   private idleTimer?: NodeJS.Timeout;
   private deliveries = 0;
+  private awaitingUser = false;
   constructor(private pi: ExtensionAPI, private binding: SessionBinding) {}
   get deliverySequence(): number { return this.deliveries; }
+
+  bind(ctx: ExtensionContext): void {
+    // Only the latest marker or user message can change the branch's wait state.
+    const last = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === AWAIT_USER ||
+      entry.type === 'message' && entry.message.role === 'user');
+    this.awaitingUser = last?.type === 'custom' && (last.data as { waiting: boolean }).waiting;
+  }
+
+  setAwaitingUser(waiting: boolean): void {
+    if (this.awaitingUser === waiting) return;
+    this.awaitingUser = waiting;
+    // An explicit command has no user message in history to supersede the stop marker.
+    this.pi.appendEntry(AWAIT_USER, { waiting });
+  }
+
   // Goal checks request IDs so a queued child question can be distinguished from a result.
   setAdmission(admission: (requestIds: string[]) => boolean): void { this.admission = admission; }
   private admitted(sessionId: string): boolean {
     const messages = this.pending.get(sessionId);
-    return Boolean(messages?.size) && this.admission([...messages!.keys()]);
+    if (!messages?.size) return false;
+    const ids = [...messages.keys()];
+    return (!this.awaitingUser || ids.some(isQuestion)) && this.admission(ids);
   }
 
   cancel(sessionId: string, id: string): void { this.pending.get(sessionId)?.delete(id); }
@@ -54,6 +73,21 @@ export class Notifications {
     const visible = events.length ? events : [...messages];
     const segments = visible.map(([requestId, { source, view }]) => ({ requestId, source, ...(view && { view }) }));
     return { content: visible.map(([, message]) => ({ type: "text", text: message.text })), details: { notificationVersion: 1, segments } };
+  }
+
+  private takeNotice(sessionId: string) {
+    const message = this.take(sessionId);
+    ++this.deliveries;
+    return { customType: 'pi-suite:notification', ...message,
+      display: message.details.segments.some(segment => segment.source !== 'goal-continuation') };
+  }
+
+  beforeStart(userInput: boolean): BeforeAgentStartEventResult | undefined {
+    const active = this.binding.current;
+    if (!active || !userInput) return;
+    this.awaitingUser = false;
+    // Pi is already starting the user's run. Return the batch instead of scheduling another.
+    if (!this.blockers.size && this.admitted(active.sessionId)) return { message: this.takeNotice(active.sessionId) };
   }
 
   // Turn-end reminders are appended to history without scheduling a turn.
@@ -94,10 +128,6 @@ export class Notifications {
     const active = this.binding.current;
     if (!active || this.blockers.size || !active.ctx.isIdle() || active.ctx.hasPendingMessages()) return;
     if (!this.admitted(active.sessionId)) return;
-    const message = this.take(active.sessionId);
-    ++this.deliveries;
-    this.pi.sendMessage({ customType: "pi-suite:notification", ...message,
-      display: message.details.segments.some(segment => segment.source !== "goal-continuation") },
-      { triggerTurn: true, deliverAs: "followUp" });
+    this.pi.sendMessage(this.takeNotice(active.sessionId), { triggerTurn: true, deliverAs: "followUp" });
   }
 }

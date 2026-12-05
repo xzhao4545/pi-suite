@@ -192,7 +192,9 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 - 消息按主会话 ID 排队，同一请求 ID 的未投递消息被新消息替换。非当前会话的消息保留到该会话重新绑定。
 - 询问与目标详情打开期间持有阻塞令牌（`hold()`），暂不投递。
-- Goal 通过 `setAdmission` 根据队列中的请求 ID 决定本批能否唤醒模型。自动运行中的目标会暂缓通知（等待用户，或 `goal_wait` 指定的对象尚未结算）。询问被取消而暂停（`reason.kind` 为 `cancelled`、`reason.wait.waiting` 为 `user`）时通知也暂缓，随用户的下一条消息一起送达，因为取消询问表示用户要求模型停下等待。其他暂停、完成或没有目标时通知照常投递，唤醒轮的目标 `access` 为 `none`，不恢复目标。
+- Goal 通过 `setAdmission` 根据队列中的请求 ID 决定本批能否唤醒模型。自动运行中的目标会暂缓通知（等待用户，或 `goal_wait` 指定的对象都未结算）。暂停、完成或没有目标时通知照常投递，唤醒轮的目标 `access` 为 `none`，不恢复目标。
+- 等待用户：运行以中止结束（`agent_settled` 的 `aborted`，包括 Esc、询问被取消和程序化中止）后，所有模块的通知都不再唤醒模型，`flush` 与轮次结算都不投递；排队、同 ID 替换、撤销和消费照常。直接子代理提问（`agent:<id>:<runId>:ask`）例外，会连同整批通知唤醒模型，但这次唤醒不解除等待。下一条用户消息在 `before_agent_start` 解除等待，把整批通知作为该请求的附加消息送达，不另起一轮；通知 handler 注册在 Goal 生命周期之后，Goal 先恢复目标、清除等待，再判断准入。`/goal resume` 也解除等待。
+- 等待状态写入当前分支的 custom entry `pi-suite:await-user`（`data: { waiting }`），不进入模型上下文。绑定会话时取分支上最后一条该标记或用户消息：用户消息表示不等待，标记按 `waiting` 判断。因此状态在 `/reload`、重启和树切换后保持，各分支互不影响。
 
 投递时机：
 
@@ -205,7 +207,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 一次投递是一条 customType 为 `pi-suite:notification` 的 custom_message：
 
-- content 是文本块列表；`details` 为 `{ notificationVersion: 1, segments }`，segments 与文本块一一对应，每项记录 requestId、source 和可选的显示视图 `view`（`{title, state?, meta?, body?}`），不重复保存给模型的正文。job 的 quiet 投递保留字符串 content 与 nextTurn 投递方式，只附加同样的 details。
+- content 是文本块列表；`details` 为 `{ notificationVersion: 1, segments }`，segments 与文本块一一对应，每项记录 requestId、source 和可选的显示视图 `view`（`{title, state?, meta?, body?}`），不重复保存给模型的正文。随用户消息送达的批次使用同一格式。
 - 提供 view 的来源：agent 结果（`Agent result`）与提问（`Agent question`）、job 结果（`Job result`）、job 更新（`Job update`）、监控事件（`Job events`）、workflow 结果（`Workflow result`）和 schedule 失败（`Schedule failed`）。
 - source 取值：`event`（真实结果、提问、更新）、`goal-continuation`（Goal 自动续跑）、`reminder`（不唤醒模型的提醒）。
 - 一批中既有真实事件又有 Goal 续跑时，只发送真实事件的正文；Goal 的交付回调仍执行一次。只有 Goal 续跑时消息不显示。

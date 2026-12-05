@@ -1,8 +1,8 @@
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { SessionBinding } from '../runtime/binding.ts';
 import { branchIds } from '../runtime/branch.ts';
-import type { NotificationDetails, Notifications, NotificationView } from '../runtime/notifications.ts';
+import type { Notifications, NotificationView } from '../runtime/notifications.ts';
 import type { Settlement, Waitable } from '../runtime/wait.ts';
 import type { StatusPublisher } from '../ui/status.ts';
 import { PresentationTicker } from '../ui/ticker.ts';
@@ -104,7 +104,7 @@ export class JobsModule implements Waitable {
   private queuedEvents = new Map<string, number>();
   private queuedUpdates = new Map<string, number>();
 
-  constructor(private pi: ExtensionAPI, private binding: SessionBinding, private notifications: Notifications, private status: StatusPublisher,
+  constructor(private binding: SessionBinding, private notifications: Notifications, private status: StatusPublisher,
     private creatorRoots: () => string[] = () => []) {}
 
   private runtime(): RuntimeHandle { return this.handle ??= acquireRuntime(getAgentDir()); }
@@ -208,18 +208,6 @@ export class JobsModule implements Waitable {
     if (handle.mode === 'unavailable') return;
     return handle.mode === 'active' ? quitRuntime(handle.manager) : handle.control.quit();
   }
-  /** Esc pauses automatic wake for this session's unnotified jobs; results then wait for the next user turn. */
-  pauseWakes(): void {
-    const current = this.binding.current;
-    if (this.handle?.mode !== 'active' || !current) return;
-    const manager = this.handle.manager;
-    for (const id of manager.activeIds(current.sessionId)) manager.quietWakes.add(id);
-    for (const id of this.queued) { manager.quietWakes.add(id); this.notifications.cancel(current.sessionId, `job:${id}`); }
-    for (const id of this.queuedEvents.keys()) this.notifications.cancel(current.sessionId, `job:${id}:monitor`);
-    for (const id of this.queuedUpdates.keys()) this.notifications.cancel(current.sessionId, `job:${id}:update`);
-    this.queued.clear(); this.queuedEvents.clear(); this.queuedUpdates.clear();
-    this.refresh();
-  }
 
   /** Bound session owns the job and its start leaf is on the current branch. */
   private visible(job: JobSummary): boolean {
@@ -240,11 +228,6 @@ export class JobsModule implements Waitable {
       priority: job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed' ? 100 : job.state === 'stopping' ? 75 : 20 })));
     this.ticker.update(jobs.length > 0);
   }
-  private sendQuiet(requestId: string, { text, view }: JobNotice): void {
-    // Keep the next-turn string payload and delivery mode; only attach display details.
-    const details: NotificationDetails = { notificationVersion: 1, segments: [{ requestId, source: 'event', view }] };
-    this.pi.sendMessage({ customType: 'pi-suite:notification', content: text, details, display: true }, { deliverAs: 'nextTurn' });
-  }
   private refresh(): void {
     const current = this.binding.current;
     if (!this.handle || this.handle.mode === 'unavailable' || !current) return;
@@ -264,11 +247,6 @@ export class JobsModule implements Waitable {
     for (const { job, update } of updates) {
       if (this.queuedUpdates.get(job.id) === update.updateId) continue;
       const request = `job:${job.id}:update`, notice = updateDigest(job, update);
-      if (manager.quietWakes.has(job.id)) {
-        manager.markUpdateNotified(job.id, update.updateId);
-        this.sendQuiet(request, notice);
-        continue;
-      }
       this.queuedUpdates.set(job.id, update.updateId);
       this.notifications.enqueue(current.sessionId, request, notice.text, () => {
         this.queuedUpdates.delete(job.id); manager.markUpdateNotified(job.id, update.updateId);
@@ -278,11 +256,6 @@ export class JobsModule implements Waitable {
     for (const { job, count, recent } of manager.unseenEvents()) {
       if (!this.visible(job) || this.queuedEvents.get(job.id) === job.monitor!.events) continue;
       const upTo = job.monitor!.events, request = `job:${job.id}:monitor`, notice = eventDigest(job, count, recent);
-      if (manager.quietWakes.has(job.id)) {
-        manager.markEventsNotified(job.id, upTo);
-        this.sendQuiet(request, notice);
-        continue;
-      }
       this.queuedEvents.set(job.id, upTo);
       // Same request ID: a newer digest replaces the queued one instead of stacking.
       this.notifications.enqueue(current.sessionId, request, notice.text, () => {
@@ -292,11 +265,6 @@ export class JobsModule implements Waitable {
     for (const job of manager.unnotified()) {
       if (this.queued.has(job.id) || !this.visible(job)) continue;
       const request = `job:${job.id}`, notice = resultNotice(job);
-      if (manager.quietWakes.has(job.id)) {
-        manager.markNotified(job.id);
-        this.sendQuiet(request, notice);
-        continue;
-      }
       this.queued.add(job.id);
       this.notifications.enqueue(current.sessionId, request, notice.text, () => {
         this.queued.delete(job.id); manager.markNotified(job.id);
@@ -311,11 +279,11 @@ export class JobsModule implements Waitable {
   unread(): Settlement[] {
     if (this.handle?.mode !== 'active' || !this.binding.current) return [];
     const manager = this.handle.manager;
-    const events = manager.unseenEvents().filter(({ job }) => this.visible(job) && !manager.quietWakes.has(job.id))
+    const events = manager.unseenEvents().filter(({ job }) => this.visible(job))
       .map(({ job, count, recent }) => ({ id: job.id, state: job.state, summary: eventDigest(job, count, recent).text, settled: false, event: job.monitor!.events }));
-    const results = manager.unnotified().filter(job => this.visible(job) && !manager.quietWakes.has(job.id))
+    const results = manager.unnotified().filter(job => this.visible(job))
       .map(job => ({ id: job.id, state: job.state, summary: settledSummary(job), settled: true }));
-    const updates = manager.unseenUpdates().filter(({ job }) => this.visible(job) && !manager.quietWakes.has(job.id))
+    const updates = manager.unseenUpdates().filter(({ job }) => this.visible(job))
       .map(({ job, update }) => ({ id: job.id, state: job.state, summary: updateDigest(job, update).text, settled: false, update: update.updateId }));
     return [...events, ...updates, ...results];
   }

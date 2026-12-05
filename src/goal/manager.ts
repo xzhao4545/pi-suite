@@ -7,7 +7,7 @@ import type { AskResult } from '../ask/schema.ts';
 import type { WaitRegistry } from '../runtime/wait.ts';
 import { ToolError } from '../runtime/errors.ts';
 import { GoalActivity, autoStopMessage } from './activity.ts';
-import { GOAL_CONTINUATION } from './context.ts';
+import { GOAL_CONTINUATION, goalInstruction } from './context.ts';
 import { importGoal } from './snapshot.ts';
 import { goalStore, type GoalStore } from './store.ts';
 import { goalSummary, requiresExplicitResume, type Goal, type PauseKind, type Schedule } from './state.ts';
@@ -26,6 +26,7 @@ export class GoalManager {
   private runBinding?: Binding;
   private runAccess?: 'execute' | 'complete';
   private runSignal?: AbortSignal;
+  private steeredControl?: NonNullable<ReturnType<typeof goalInstruction>>['details'];
   private runningSince?: number;
   private pendingElapsed = 0;
   private lastError?: string;
@@ -39,15 +40,12 @@ export class GoalManager {
     private waits: WaitRegistry) {
     this.waitResources = new GoalWaitResources(binding, waits);
     // A paused or completed goal does not hold results: the woken turn gets access "none",
-    // so it handles the notification without resuming. The exception is a pause from a
-    // cancelled ask: the user asked the model to stop and wait, so results stay queued and
-    // join the user's next message instead of starting a turn behind the user's back.
+    // so it handles the notification without resuming.
     // While running, direct child questions and selected monitor/update events can wake an
-    // arranged wait; unrelated settlements remain queued until all requested objects settle.
+    // arranged wait; unrelated settlements remain queued until the wait ends.
     notifications.setAdmission(ids => {
       const goal = this.goal;
       if (this.fault) return false;
-      if (goal?.status === 'paused' && goal.reason?.kind === 'cancelled' && goal.reason.wait?.waiting === 'user') return false;
       if (!goal || goal.status !== 'active' || !goal.automatic) return true;
       return goal.waiting !== 'user' && (!goal.waitFor ||
         ids.some(id => isQuestion(id) || goal.waitFor!.some(waited => id === `job:${waited}:monitor` || id === `job:${waited}:update`)));
@@ -58,13 +56,28 @@ export class GoalManager {
     return Boolean(this.goal && this.runGoalId === this.goal.id && this.runRevision === this.goal.revision && this.runBinding && this.binding.isCurrent(this.runBinding));
   }
   private get executing(): boolean { return this.owned && this.runAccess === 'execute' && this.goal?.status === 'active'; }
-  private currentAccess(ctx: ExtensionContext, signal?: AbortSignal): boolean {
+  private currentAccess(ctx: ExtensionContext, signal = ctx.signal): boolean {
     return Boolean(!this.fault && this.owned && this.runAccess && this.runControlRevision === this.controlRevision && !signal?.aborted && !this.runSignal?.aborted &&
-      !ctx.signal?.aborted && (!this.runSignal || ctx.signal === this.runSignal) && ctx.sessionManager.getSessionId() === this.binding.current?.sessionId);
+      (!this.runSignal || signal === this.runSignal) && ctx.sessionManager.getSessionId() === this.binding.current?.sessionId);
   }
   contextView(ctx: ExtensionContext): { goal: Goal; access: 'execute' | 'complete' } | undefined {
-    if (!this.currentAccess(ctx)) return;
+    // Pi releases the low-level signal before overflow compaction, but the session run
+    // still owns the retry. This projection does not loosen the tool's signal check.
+    if (!this.currentAccess(ctx, ctx.signal ?? this.runSignal)) return;
     return { goal: this.goal!, access: this.executing ? 'execute' : 'complete' };
+  }
+  instruction(ctx: ExtensionContext) {
+    return goalInstruction(ctx, this.goal, this.contextView(ctx)?.access ?? 'none', this.control);
+  }
+  steerInstruction(ctx: ExtensionContext): void {
+    // Pi can compact after taking a steer off the queue but before persisting it.
+    // Refresh that message on delivery rather than queueing a second request.
+    if (this.steeredControl) return;
+    const message = this.instruction(ctx);
+    if (message) {
+      this.steeredControl = message.details;
+      this.pi.sendMessage(message, { deliverAs: 'steer' });
+    }
   }
   get control(): number { return this.controlRevision; }
   /**
@@ -172,6 +185,7 @@ export class GoalManager {
     clearTimeout(this.completedTimer); this.completedTimer = undefined;
     clearInterval(this.clock); this.clock = undefined;
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined;
+    this.steeredControl = undefined;
     this.schedule = 'detached'; this.status.setGoal(undefined); this.pendingElapsed = 0;
   }
   async shutdown(reason: SessionShutdownEvent['reason']): Promise<void> {
@@ -211,15 +225,25 @@ export class GoalManager {
     return current?.sessionId === ctx.sessionManager.getSessionId() ? current : undefined;
   }
   isCurrent(captured: Binding): boolean { return this.binding.isCurrent(captured); }
-  async resume(): Promise<'running' | 'scheduled' | 'waiting_host'> {
+  async resume(): Promise<'running' | 'resumed_in_place' | 'scheduled' | 'waiting_host'> {
     return this.change(() => {
       if (!this.goal || this.goal.status === 'completed') throw new Error('No unfinished goal to resume');
       if (this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) throw new Error('Raise the token budget above current usage before resuming');
-      if (this.owned && this.schedule === 'running' && this.goal.status === 'active' && this.goal.automatic) return 'running';
+      const ctx = this.binding.current!.ctx;
+      // An aborted run may still have the goal's ID until it settles, but cannot take over.
+      const inRun = this.owned && this.runAccess && !this.runSignal?.aborted && !ctx.signal?.aborted && !ctx.isIdle();
+      if (inRun && this.executing && this.runControlRevision === this.controlRevision && !this.goal.waiting) return 'running';
       this.activity.reset(); this.controlRevision++;
       this.goal.status = 'active'; this.goal.automatic = true; delete this.goal.reason;
-      this.clearWait(); delete this.goal.error; this.transition('idle'); this.request();
-      return this.binding.current?.ctx.isIdle() ? 'scheduled' : 'waiting_host';
+      this.clearWait(); delete this.goal.error;
+      if (inRun) {
+        this.runAccess = 'execute'; this.runControlRevision = this.controlRevision;
+        // The current run now owns continuation at its normal settle boundary.
+        this.cancelRequest(); this.transition(ctx.signal ? 'running' : 'waiting_host');
+        return 'resumed_in_place';
+      }
+      this.transition('idle'); this.request();
+      return ctx.isIdle() ? 'scheduled' : 'waiting_host';
     });
   }
   async clear(ctx: ExtensionContext): Promise<void> {
@@ -272,10 +296,7 @@ export class GoalManager {
     if (!this.owned) return;
     await this.change(() => {
       const nextSignal = ctx?.signal;
-      if (nextSignal !== this.runSignal) {
-        if (this.runControlRevision !== this.controlRevision && this.goal?.status === 'active' && this.goal.automatic) this.runAccess = 'execute';
-        this.runControlRevision = this.controlRevision;
-      }
+      if (nextSignal !== this.runSignal) this.runControlRevision = this.controlRevision;
       this.runSignal = nextSignal;
       if (!this.executing) return;
       this.lastError = undefined; this.activity.start(); this.cancelRequest();
@@ -286,7 +307,13 @@ export class GoalManager {
     if (!this.executing) return;
     this.lastError = error; if (!this.goal!.waiting) this.transition('waiting_host');
   }
-  async messageEnd(event: MessageEndEvent, ctx: ExtensionContext): Promise<void> {
+  async messageEnd(event: MessageEndEvent, ctx: ExtensionContext) {
+    if (event.message.role === 'custom' && this.steeredControl && event.message.details === this.steeredControl) {
+      this.steeredControl = undefined;
+      const instruction = this.instruction(ctx);
+      if (instruction) return { message: { ...event.message, ...instruction } };
+      return;
+    }
     const id = this.runGoalId, captured = this.runBinding, store = this.store;
     if (!id || !captured || !store || !this.binding.isCurrent(captured) || ctx.sessionManager.getSessionId() !== captured.sessionId || event.message.role !== 'assistant') return;
     this.lastError = event.message.stopReason === 'error' ? event.message.errorMessage ?? 'Model request failed' : undefined;
@@ -321,6 +348,7 @@ export class GoalManager {
       } else if (!this.goal!.waiting && this.goal!.automatic) { this.transition('idle'); this.request(); }
     });
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined; this.lastError = undefined;
+    this.steeredControl = undefined;
   }
   userPrompt(start: boolean): void {
     if (this.executing) this.transition(start ? 'waiting_user' : this.goal!.waiting === 'user' ? 'waiting_user' : 'running');
@@ -345,8 +373,8 @@ export class GoalManager {
   async compactFailed(error?: string): Promise<void> { if (this.goal?.status === 'active') await this.change(() => this.pauseFor('compaction_failed', error)); }
   requireOwned(id: string, ctx: ExtensionContext, access: 'execute' | 'complete' = 'execute', signal?: AbortSignal): Goal {
     if (!this.goal || this.goal.id !== id) throw new ToolError('NOT_FOUND', 'No such goal; use the goalId from the latest Goal instruction', id);
-    if (access === 'execute' && (this.goal.status !== 'active' || this.runAccess === 'complete')) throw new ToolError('NOT_RUNNING', `Goal is ${this.goal.status}; goal_wait and goal_blocked only work while it runs automatically. Handle the user's request instead; the user can run /goal resume`, id);
-    if (!this.currentAccess(ctx, signal)) throw new ToolError('STALE_BINDING', 'This call belongs to an earlier goal revision or turn; use the goalId from the latest Goal instruction in a new turn', id);
+    if (access === 'execute' && this.goal.status !== 'active') throw new ToolError('NOT_RUNNING', `Goal is ${this.goal.status}; goal_wait and goal_blocked require a running goal. Handle the user's request instead.${this.goal.status === 'paused' ? ' The user can run /goal resume to continue automatically.' : ''}`, id);
+    if (signal?.aborted || !this.currentAccess(ctx)) throw new ToolError('STALE_BINDING', 'This call belongs to an earlier goal revision or turn; use the goalId from the latest Goal instruction in a new turn', id);
     return this.goal;
   }
   async complete(id: string, summary: string, ctx: ExtensionContext, signal?: AbortSignal): Promise<boolean> {
@@ -365,9 +393,9 @@ export class GoalManager {
     const result = await this.change(() => {
       const goal = this.requireOwned(id, ctx, 'execute', signal), ids = [...new Set(waitFor ?? [])];
       const settled = ids.filter(item => this.waits.settlement(item).settled);
-      if (ids.length && settled.length === ids.length) return { waiting: false, settled };
+      if (settled.length) return { waiting: false, settled };
       this.activity.reset(); this.controlRevision++; this.cancelRequest(); goal.waiting = 'jobs'; goal.progress = reason;
-      if (ids.length) goal.waitFor = ids.filter(item => !settled.includes(item)); else delete goal.waitFor;
+      if (ids.length) goal.waitFor = ids; else delete goal.waitFor;
       if (delay !== undefined) goal.resumeAt = Date.now() + delay; else delete goal.resumeAt;
       this.transition('waiting_jobs'); return { waiting: true, settled };
     }, signal);

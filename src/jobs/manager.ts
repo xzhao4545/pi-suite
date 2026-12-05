@@ -7,7 +7,7 @@ import { JobStore } from './store.ts';
 import { jobName } from './launch/name.ts';
 import { resolveWorkspace } from './workspace.ts';
 import { isActive, isTerminal, settleExit } from './state.ts';
-import { stopTracked, stopTrackedSync, type Tracked } from './backends/process.ts';
+import { stopTracked, type Tracked } from './backends/process.ts';
 import { launchPipe } from './backends/pipe.ts';
 import type { ResolvedShellConfig } from './terminal/shell.ts';
 import type { PtyTerminalSession } from './terminal/session.ts';
@@ -17,13 +17,11 @@ import { compileMonitor, type CompiledMonitor } from './monitors/compile.ts';
 import { JobMonitor, type MonitorEvent } from './monitors/runtime.ts';
 import { compileHandsFree, HandsFreeSupervisor, type HandsFreeUpdate } from './monitors/hands-free.ts';
 import { outputPreview } from './output.ts';
-import type { Owned } from './manager-record.ts';
+import { NOTICE_EVENTS, prepareExitRecord, type Owned } from './manager-record.ts';
 import { errnoCode, isWorkflowGate, LIMITS, type InputRecord, type JobSummary, type StartRequest, type StopReason, type StopResult, type Stream, type Workspace } from './types.ts';
 
 const JOB_ID = /^job_[a-f0-9]{8}$/;
 let ptyBackend: Promise<typeof import('./backends/pty-job.ts')> | undefined;
-/** Events kept for one notice; the count still covers every undelivered event. */
-const NOTICE_EVENTS = 10;
 const abortError = () => new DOMException('Operation aborted', 'AbortError');
 
 /**
@@ -38,8 +36,6 @@ export class JobManager {
   private admissions = new Set<Pick<StartRequest, 'ownerSessionId' | 'cleanupOwner'>>();
   private listeners = new Set<() => void>();
   private stoppingCreators = new Set<string>();
-  /** Jobs whose automatic wake was paused by Esc; their results arrive with the next user turn. */
-  readonly quietWakes = new Set<string>();
   private closing = false;
   private quitDeadline?: number;
   private shutdownPromise?: Promise<void>;
@@ -406,7 +402,7 @@ export class JobManager {
       if (item?.dirty) await this.store.save(item.job);
       await this.store.remove(job);
       item?.run?.terminal?.releaseScreen();
-      this.jobs.delete(id); this.quietWakes.delete(id); this.changed();
+      this.jobs.delete(id); this.changed();
     } finally { if (item) item.deleting = false; }
   }
   async list(workspace: Workspace): Promise<{ jobs: { job: JobSummary; live: boolean }[]; errors: string[] }> {
@@ -485,19 +481,8 @@ export class JobManager {
   exitSync(deadline: number): void {
     this.closing = true; clearInterval(this.monitor);
     deadline = Math.min(deadline, Date.now() + LIMITS.exitFallbackMs, this.quitDeadline ?? deadline);
-    for (const item of this.jobs.values()) {
-      const job = item.job;
-      const unsettled = !isTerminal(job.state) || job.cleanup.state === 'pending' || job.cleanup.state === 'unconfirmed' && !job.cleanup.rootExited;
-      if (!unsettled && !item.dirty) continue;
-      if (unsettled && item.run && !item.cleanupSettled) {
-        job.stopReason ??= 'quit';
-        job.cleanup = stopTrackedSync(item.run, deadline);
-        if (!isTerminal(job.state)) {
-          job.state = job.cleanup.rootExited ? settleExit(item.run.exitObserved ?? { code: null, signal: null }, job.stopReason) : 'stopping';
-          job.endedAt ??= new Date().toISOString();
-        }
-      } else if (unsettled && !item.run) { job.cleanup.state = 'unconfirmed'; job.cleanup.error = 'Pi exited during job startup'; }
-      try { this.store.saveSync(job); } catch {}
+    for (const item of this.jobs.values()) if (prepareExitRecord(item, deadline)) {
+      try { this.store.saveSync(item.job); } catch {}
     }
   }
   *cleanupOwners(): IterableIterator<string> {

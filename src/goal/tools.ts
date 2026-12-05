@@ -38,21 +38,20 @@ export function registerGoalTools(pi: ExtensionAPI, manager: GoalManager): void 
     ...waitRenderers, label: "Goal Wait", executionMode: "sequential",
     description: "Pause the running goal until external work you started (jobs, subagents, workflows) needs attention. Call it alone, and not for work you can do now. " +
       "The goal resumes when the user sends a message, a direct subagent asks a question, or resumeAfterMs passes. " +
-      "With waitFor it also resumes when all listed IDs settle or a listed job emits a monitor event or hands-free update; without waitFor, any notification resumes it.",
+      "With waitFor it also resumes when any listed ID settles or a listed job emits a monitor event or hands-free update; without waitFor, any notification resumes it.",
     parameters: Type.Object({ goalId, reason: Type.String({ minLength: 1, maxLength: 1000, description: "What the goal is waiting for" }),
       waitFor: Type.Optional(Type.Array(Type.String({ pattern: WAIT_ID_PATTERN }), { minItems: 1, maxItems: 50,
-        description: "job_, agent_ or wf_ IDs. If all have already settled, the call returns without waiting." })),
+        description: "job_, agent_ or wf_ IDs. If any have already settled, the call returns without waiting." })),
       resumeAfterMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647,
         description: "Resume after this many milliseconds even if nothing else happens" })) }, { additionalProperties: false }),
     async execute(_id, params, signal, _update, ctx) {
       if (!params.reason.trim()) throw new ToolError("INVALID_ARGS", "reason must say what the goal is waiting for", params.goalId);
       const { waiting, settled } = await manager.wait(params.goalId, params.reason, params.resumeAfterMs, ctx, params.waitFor, signal);
-      const note = settled.length ? `already settled: ${settled.join(", ")}` : undefined;
       if (!waiting) {
-        return { content: [{ type: "text", text: `Not waiting: every waitFor object has already settled (${settled.join(", ")}). Read their results and continue.` }],
+        return { content: [{ type: "text", text: `Not waiting: already settled (${settled.join(", ")}). Read the results and continue.` }],
           details: { ...params, waiting, settled } };
       }
-      return { content: [{ type: "text", text: [`Goal waiting: ${params.reason}`, note].filter(Boolean).join("\n") }],
+      return { content: [{ type: "text", text: `Goal waiting: ${params.reason}` }],
         details: { ...params, waiting, settled }, terminate: true };
     },
   }, 'initial');
