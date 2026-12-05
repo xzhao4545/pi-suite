@@ -13,7 +13,7 @@ Each main session has one current goal, shared by all branches of that session t
 | `/goal <objective>` | Create a goal and start working on it. Replacing an unfinished goal asks for confirmation. |
 | `/goal --tokens 100k <objective>` | Create a goal with a token budget. `k` and `m` suffixes are accepted. |
 | `/goal` or `/goal status` | Show the full objective, state, reason, ID, usage, turns, active time, progress and errors. |
-| `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. |
+| `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. After Esc, the new text also restarts automatic work. |
 | `/goal edit --tokens 200k` | Change the budget. Raise an exhausted budget, then `/goal resume`. |
 | `/goal pause` | Pause and cancel pending continuation and waits. Progress, usage and evidence are kept. |
 | `/goal resume` | Resume an unfinished goal. If the model is working on your request, that run continues the goal right away. If Pi is busy otherwise, it reports `Goal resumed · waiting` and continues when Pi is idle. |
@@ -48,7 +48,7 @@ Whether your next message also restarts automatic work depends on why the goal p
 | Budget exhausted | Handled; the goal stays paused. | Raise the budget first. |
 | Quitting Pi, or a cold start of Pi | Handled; the goal stays paused. A new Pi process never continues a goal on its own. | Restarts it. |
 
-Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a run you interrupted (Esc or a cancelled question): notifications then wait and arrive together with your next message or `/goal resume`; only a direct subagent's question still wakes the model.
+Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a run you interrupted (Esc or a cancelled question): notifications then wait and arrive together with your next message, `/goal resume`, a new `/goal <objective>` or a `/goal edit <text>` that restarts work; only a direct subagent's question still wakes the model.
 
 **Automatic stop.** If 5 consecutive automatic turns make no tool calls, or repeat exactly the same tool calls and results, the goal pauses with reason `no_tools` or `repeated_tools`. This is a guard against loops; it does not judge quality. Your next message restarts automatic work and resets the count.
 

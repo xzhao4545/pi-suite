@@ -105,6 +105,23 @@ test("Esc preserves the goal and explicit resume wakes it without a user message
   } finally { release.resolve(); await h.dispose(); }
 });
 
+test('a running Goal can be replaced without waiting for another user message', { timeout: 15000 }, async () => {
+  const h = await host();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  try {
+    h.faux.setResponses([async () => { started.resolve(); await release.promise; return fauxAssistantMessage('Old objective'); }, context => {
+      assert.equal(goalView(context).objective, 'Replacement objective');
+      return complete(context);
+    }]);
+    await h.session.prompt('/goal Original objective'); await started.promise;
+    const original = h.goal()!.id;
+    await h.session.prompt('/goal Replacement objective');
+    release.resolve(); await h.idle();
+    assert.notEqual(h.goal()?.id, original);
+    assert.equal(h.goal()?.status, 'completed'); assert.equal(h.faux.state.callCount, 2);
+  } finally { release.resolve(); await h.dispose(); }
+});
+
 test('resuming a completion-only run grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
   const h = await host({ compact: true, keepRecentTokens: 0, contextWindow: 12000, reserveTokens: 2000, extend: pi => {
     pi.on('session_before_compact', event => ({ compaction: { summary: 'Compacted safely',

@@ -7,7 +7,7 @@
 | `/goal <目标>` | 建立目标并开始执行；已有未完成目标时先确认替换 |
 | `/goal --tokens 100k <目标>` | 建立带 token 上限的目标，数量支持 `k`、`m` 单位 |
 | `/goal` 或 `/goal status` | 查看完整正文、用户状态、暂停原因、ID、用量、响应次数、耗时、进度与错误 |
-| `/goal edit <文本>` | 修改正文并递增 `revision`；中止属于旧修订的在途运行，目标 active 时重新安排继续 |
+| `/goal edit <文本>` | 修改正文并递增 `revision`；中止属于旧修订的在途运行，目标 active 时重新安排继续。目标因 `cancelled` 暂停时，新正文同时恢复自动续跑；其他暂停原因保持暂停 |
 | `/goal edit --tokens 200k` | 修改预算；已达上限时立即暂停，调高后用 resume 恢复 |
 | `/goal pause` | 暂停（`manual`）：停止自动续跑，取消待交付的继续与等待，中止本目标的在途运行；保留目标、证据、错误、用量与耗时 |
 | `/goal resume` | 恢复未完成的目标，预算已耗尽时拒绝。结果为 `Goal resumed`；当前运行已持有执行权限且没有等待时为 `Goal already running`；宿主正忙且无法接管当前运行时为 `Goal resumed · waiting`，不会并行启动第二个主模型请求。宿主正在运行本目标的请求（未中止）时，这次运行原地升级为 `execute`，结果为 `Goal resumed`，见 [请求与续跑](context.md#自动续跑请求) |

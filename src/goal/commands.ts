@@ -60,7 +60,11 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
       if (trimmed === "edit" || trimmed.startsWith("edit ")) {
         const input = parseGoalArgs(trimmed.slice(4));
         if (input.text === undefined && input.budget === undefined) throw new Error("Supply an objective or --tokens budget to edit");
-        await manager.edit(input.text, input.budget, ctx); return;
+        const release = notifications.hold();
+        try {
+          if (await manager.edit(input.text, input.budget, ctx)) notifications.setAwaitingUser(false);
+        } finally { release(); }
+        return;
       }
       const input = parseGoalArgs(trimmed);
       if (!input.text) throw new Error("Supply a goal objective");
@@ -71,7 +75,11 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
         if (!ctx.hasUI || !await ctx.ui.confirm("Replace unfinished goal?", `${old.text}\n\nNew goal: ${input.text}`)) return;
         if (!manager.isCurrent(captured) || ctx.signal?.aborted) return;
       }
-      await manager.start(input.text, ctx, input.budget);
+      const release = notifications.hold();
+      try {
+        await manager.start(input.text, ctx, input.budget);
+        notifications.setAwaitingUser(false);
+      } finally { release(); }
     },
   });
 }

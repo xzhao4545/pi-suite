@@ -26,6 +26,8 @@ export class GoalManager {
   private runBinding?: Binding;
   private runAccess?: 'execute' | 'complete';
   private runSignal?: AbortSignal;
+  // Pi reports only aborted, so remember when control deliberately superseded this run.
+  private restartingRun = false;
   private steeredControl?: NonNullable<ReturnType<typeof goalInstruction>>['details'];
   private runningSince?: number;
   private pendingElapsed = 0;
@@ -87,6 +89,16 @@ export class GoalManager {
   get unattended(): boolean {
     const goal = this.goal;
     return Boolean(goal && !this.fault && goal.status === 'active' && goal.automatic && goal.waiting !== 'user');
+  }
+  get continuingAfterAbort(): boolean {
+    const current = this.binding.current;
+    return Boolean(this.restartingRun && current && this.runBinding === current && this.goal?.status === 'active' &&
+      this.goal.automatic && !this.goal.waiting && this.notifications.has(current.sessionId, this.requestId));
+  }
+  private abortForContinuation(ctx: ExtensionContext): void {
+    // Do not claim an abort that was already requested before the control command.
+    if (!ctx.signal?.aborted && !this.runSignal?.aborted) this.restartingRun = true;
+    ctx.abort();
   }
   private cancelRequest(): void {
     if (this.goal && this.binding.current) this.notifications.cancel(this.binding.current.sessionId, this.requestId);
@@ -185,7 +197,7 @@ export class GoalManager {
     clearTimeout(this.completedTimer); this.completedTimer = undefined;
     clearInterval(this.clock); this.clock = undefined;
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined;
-    this.steeredControl = undefined;
+    this.steeredControl = undefined; this.restartingRun = false;
     this.schedule = 'detached'; this.status.setGoal(undefined); this.pendingElapsed = 0;
   }
   async shutdown(reason: SessionShutdownEvent['reason']): Promise<void> {
@@ -199,18 +211,35 @@ export class GoalManager {
       this.activity.reset(); this.cancelRequest(); this.elapsed(); this.disarmWait(); clearTimeout(this.completedTimer);
       this.pendingElapsed = 0; this.controlRevision++;
       this.goal = { id: randomUUID(), revision: 0, text, budget, status: 'active', automatic: true, usedTokens: 0, elapsedMs: 0, turns: 0, progress: '' };
-      this.transition('idle'); if (abortOldRun) ctx.abort(); this.request();
+      this.transition('idle'); this.request();
+      if (abortOldRun) this.abortForContinuation(ctx);
     });
   }
-  async edit(text: string | undefined, budget: number | undefined, ctx: ExtensionContext): Promise<void> {
-    await this.change(() => {
+  async edit(text: string | undefined, budget: number | undefined, ctx: ExtensionContext): Promise<boolean> {
+    return this.change(() => {
       if (!this.goal) throw new Error('No goal to edit');
-      const abortOldRun = this.owned && text !== undefined && !ctx.isIdle();
-      if (text !== undefined) { this.activity.reset(); this.cancelRequest(); this.goal.text = text; this.goal.revision++; if (this.goal.waiting === 'jobs') this.clearWait(); }
+      const owned = this.owned, changedText = text !== undefined;
+      if (changedText) {
+        this.activity.reset(); this.cancelRequest(); this.goal.text = text; this.goal.revision++;
+        if (this.goal.waiting === 'jobs') this.clearWait();
+        // New instructions continue a Goal stopped by Esc, not one under an explicit pause or budget limit.
+        if (this.goal.reason?.kind === 'cancelled') {
+          this.controlRevision++; this.goal.status = 'active'; this.goal.automatic = true; delete this.goal.reason;
+        }
+      }
       if (budget !== undefined) this.goal.budget = budget;
-      if (this.goal.status === 'active' && this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) { this.pauseFor('budget'); if (this.owned) ctx.abort(); }
-      if (abortOldRun) ctx.abort();
-      if (text !== undefined && this.goal.status === 'active' && this.goal.automatic) this.request();
+      if (this.goal.status === 'active' && this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) {
+        this.pauseFor('budget'); if (owned && !ctx.isIdle()) ctx.abort();
+        return false;
+      }
+      if (changedText && this.goal.status === 'active' && this.goal.automatic) {
+        this.request();
+        if (owned && !ctx.isIdle()) this.abortForContinuation(ctx);
+        return true;
+      }
+      if (changedText && owned && !ctx.isIdle()) ctx.abort();
+      // Only a scheduled continuation releases a user stop; editing a paused goal wakes nothing.
+      return false;
     });
   }
   async pause(ctx: ExtensionContext): Promise<void> {
@@ -242,6 +271,8 @@ export class GoalManager {
         this.cancelRequest(); this.transition(ctx.signal ? 'running' : 'waiting_host');
         return 'resumed_in_place';
       }
+      // A later explicit resume can also take precedence over an abort still settling.
+      if (this.owned && !ctx.isIdle()) this.restartingRun = true;
       this.transition('idle'); this.request();
       return ctx.isIdle() ? 'scheduled' : 'waiting_host';
     });
@@ -348,7 +379,7 @@ export class GoalManager {
       } else if (!this.goal!.waiting && this.goal!.automatic) { this.transition('idle'); this.request(); }
     });
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined; this.lastError = undefined;
-    this.steeredControl = undefined;
+    this.steeredControl = undefined; this.restartingRun = false;
   }
   userPrompt(start: boolean): void {
     if (this.executing) this.transition(start ? 'waiting_user' : this.goal!.waiting === 'user' ? 'waiting_user' : 'running');

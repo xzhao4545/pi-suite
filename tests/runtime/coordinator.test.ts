@@ -96,6 +96,33 @@ test('notifications wait after Esc, except for child questions, and join the nex
   assert.equal(sent.length, 2, 'the newer user message supersedes the marker on rebind');
 });
 
+test('a delivered queued user message releases notification waiting during a child-question wake', { timeout: 15000 }, async t => {
+  const bind = Notifications.prototype.bind;
+  let notifications!: Notifications;
+  t.mock.method(Notifications.prototype, 'bind', function (this: Notifications, ctx: ExtensionContext) {
+    notifications = this; bind.call(this, ctx);
+  });
+  const h = await host();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const question = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+  const sessionId = h.session.sessionManager.getSessionId();
+  try {
+    h.faux.setResponses([
+      async () => { started.resolve(); await release.promise; return fauxAssistantMessage('Interrupted'); },
+      async () => { question.resolve(); await answer.promise; return fauxAssistantMessage('Question received'); },
+      fauxAssistantMessage('User answer received'), fauxAssistantMessage('Result received'),
+    ]);
+    const initial = h.session.prompt('Start work'); await started.promise;
+    const aborted = h.session.abort(); release.resolve(); await aborted; await initial;
+    notifications.enqueue(sessionId, 'agent:child:ask', 'A direct child question'); await question.promise;
+    await h.session.prompt('My answer', { streamingBehavior: 'followUp' });
+    answer.resolve(); await h.idle();
+    assert.equal(h.faux.state.callCount, 3);
+    notifications.enqueue(sessionId, 'agent:child:result', 'Child finished'); await h.idle();
+    assert.equal(h.faux.state.callCount, 4, 'the next result wakes normally without reloading');
+  } finally { release.resolve(); answer.resolve(); await h.dispose(); }
+});
+
 test("status publishing deduplicates IDs, clears old bindings and honors status/dock placement", () => {
   const dock = new Dock(); const publisher = new StatusPublisher(dock);
   let renders = 0;

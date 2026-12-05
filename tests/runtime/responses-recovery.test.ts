@@ -385,8 +385,6 @@ test('control changes abort a repaired request and late success cannot reclaim s
       // The real upstream response is late: do not inject a fake message_end past the abort.
       sse(response, [call('fc_late', 'goal_complete', {goalId: id, summary: 'Must not complete superseded work'})]);
       await running; await h.disconnected; await h.session.waitForIdle();
-      assert.equal(h.requests.length, 4, `${action}: abort suppresses automatic continuation`);
-      if (superseded) await h.session.prompt('Continue with the updated objective');
       assert.equal(h.requests.length, superseded ? 5 : 4, action); assert.equal(h.effects(), 1);
       if (action === 'clear') assert.equal(h.goal(), undefined);
       else if (superseded) {
@@ -402,7 +400,7 @@ test('control changes abort a repaired request and late success cannot reclaim s
       assert.equal(h.events.filter(event => event.type === 'auto_retry_start').length, 0);
       assert.ok(h.events.some(event => event.type === 'message_end' && event.message.role === 'assistant' && event.message.stopReason === 'aborted'));
       assert.equal(h.events.filter(event => event.type === 'tool_execution_start' && event.toolName === 'goal_complete').length, superseded ? 1 : 0);
-      assert.equal(h.manager.getBranch().filter(entry => entry.type === 'message' && entry.message.role === 'user').length, superseded ? 2 : 1);
+      assert.equal(h.manager.getBranch().filter(entry => entry.type === 'message' && entry.message.role === 'user').length, 1);
     } finally {await h.dispose();}
   }
 });

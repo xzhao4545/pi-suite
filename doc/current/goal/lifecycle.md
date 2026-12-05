@@ -43,7 +43,7 @@
 | `blocked` | `goal_blocked` | 恢复自动续跑 |
 | `request_failed` | 宿主重试耗尽后最终请求失败 | 恢复自动续跑 |
 | `no_tools`、`repeated_tools` | [自动停跑](context.md#自动停跑) | 恢复自动续跑，停跑计数清零 |
-| `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | 恢复自动续跑 |
+| `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | 恢复自动续跑；`/goal edit <文本>` 同样恢复 |
 | `compaction_failed` | 压缩被取消或失败 | 恢复自动续跑 |
 
 需要显式恢复的原因集合定义在 `src/goal/state.ts` 的 `requiresExplicitResume`。`/goal resume` 对任何原因都有效（预算耗尽除外），并清除原因、错误和等待，重置停跑计数。后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。

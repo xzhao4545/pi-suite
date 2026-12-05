@@ -112,6 +112,9 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   // Pi awaits same-extension handlers in registration order. Goal must clear its wait
   // before Notifications checks admission for the user's starting batch.
   pi.on('before_agent_start', event => notifications.beforeStart(event.messageType === 'user'));
+  // Steer/follow-up can be dropped before delivery. Only an actual user message
+  // supersedes the persisted stop, just as it does when binding the branch.
+  pi.on('message_end', event => { if (event.message.role === 'user') notifications.userMessage(); });
 
   if (agents) dock.setOpen('agents', async (rowId, ctx) => {
     const current = binding.current!;
@@ -234,7 +237,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   pi.on("agent_settled", async (event, ctx) => {
     const captured = binding.current, delivery = notifications.deliverySequence;
     // Goal can release a delivery hold while settling, so mark the stop before awaiting it.
-    if (event.aborted) notifications.setAwaitingUser(true);
+    if (event.aborted && !goal?.continuingAfterAbort) notifications.setAwaitingUser(true);
     recovery?.settled(); waits.steeringDelivered();
     await goal?.settled(event.aborted);
     notifications.flush();

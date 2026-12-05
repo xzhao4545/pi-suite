@@ -82,10 +82,15 @@ export class Notifications {
       display: message.details.segments.some(segment => segment.source !== 'goal-continuation') };
   }
 
+  userMessage(): void {
+    // The user entry itself supersedes the stop marker in persisted history.
+    this.awaitingUser = false;
+  }
+
   beforeStart(userInput: boolean): BeforeAgentStartEventResult | undefined {
     const active = this.binding.current;
     if (!active || !userInput) return;
-    this.awaitingUser = false;
+    this.userMessage();
     // Pi is already starting the user's run. Return the batch instead of scheduling another.
     if (!this.blockers.size && this.admitted(active.sessionId)) return { message: this.takeNotice(active.sessionId) };
   }
