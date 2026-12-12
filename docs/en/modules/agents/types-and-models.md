@@ -70,6 +70,10 @@ An explicit `provider/modelId` that has no credentials fails with `MODEL_UNAVAIL
 
 A per-agent override applies from that agent's next request, without interrupting the current one. Type defaults apply to runs started afterwards.
 
+**Manually resuming a finished agent** with `agent_send`, `@handle`, or a viewer message starts a new run. Model and thinking resolve separately starting at step 2 above, without the original `agent_start` parameters. Automatic recovery from network errors keeps the failed run's model and thinking.
+
+To choose the next model, select the agent's latest writable run in the `/subagents` Runs list. Press `c`, confirm both the model and thinking level, then press `m` to send a message. Esc at either selection cancels the entire edit. The finished run still shows the model it actually used.
+
 ## Configuration overrides
 
 `/subagents types` writes overrides to `pi-suite.json` without touching the type's Markdown file:

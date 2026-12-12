@@ -70,6 +70,10 @@ MCP 工具使用 Pi 规范化后的名称 `mcp__<server>__<tool>`，例如 `mcp_
 
 单个 agent 的覆盖从该 agent 的下一次请求生效，不打断当前请求。类型默认值作用于之后新启动的运行。
 
+**手动继续已结束的子代理**：`agent_send`、`@handle` 和查看器消息都会新建一次运行。模型和 thinking 分别从上面的第 2 项开始解析，不沿用首次 `agent_start` 的参数。网络错误自动恢复则沿用失败时的模型和 thinking。
+
+要指定下次使用的模型，请在 `/subagents` 的 Runs 列表选中该子代理的最新可写记录，按 `c`，分别确认模型和 thinking，再按 `m` 发送消息。任一步按 Esc 都会取消整次设置。已结束的记录仍显示当时实际使用的模型。
+
 ## 配置覆盖
 
 `/subagents types` 把覆盖写入 `pi-suite.json`，不修改类型的 Markdown 文件：
