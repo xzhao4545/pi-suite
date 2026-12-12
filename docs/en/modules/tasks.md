@@ -69,7 +69,11 @@ The browser is read-only; tasks are changed only through the model's tools. With
 
 ## Dock display
 
-The Tasks section title shows done/total for all child tasks. Each group is shown as a tree with its own count, using ☐ todo (accent color), ⟳ doing (green), ⚠ blocked (yellow, with `(Blocked)`), and ☑ done (dim, struck through). Only one group is expanded: the group selected in the Dock or chosen with `/tasks`, otherwise a group with a doing task, then one with a blocked task, then the most recently updated. It shows its most recently completed task and up to 5 unfinished tasks; when two or more further unfinished tasks remain they fold into `… N more items`. Other unfinished groups show only their title and count, in ID order, up to 4. When the Dock is still short of space, the current group and its current task are kept first. Any unfinished group that is not shown, whether past the limit of 4 or dropped for space, is counted in a last `… N more groups` line. Completed groups fold into a `☑ N completed groups` line. When the whole list finishes, the section shows the result for 5 seconds and then disappears.
+The Tasks section title shows done/total for all child tasks. Each group is shown as a tree with its own count, using ☐ todo (accent color), ⟳ doing (green), ⚠ blocked (yellow, with `(Blocked)`), and ☑ done (dim, struck through). Only one group is expanded: the group selected in the Dock or chosen with `/tasks`, otherwise a group with a doing task, then one with a blocked task, then the most recently updated.
+
+When idle, the Dock prioritizes the expanded group’s most recently completed task and 5 unfinished tasks. It also prioritizes the titles and counts of the first 4 other unfinished groups in ID order. When space is tight, the current group and its current task come first. A single omitted row is shown in place of a marker. Completed groups fold into a `☑ N completed groups` line. When the whole list finishes, the section shows the result for 5 seconds and then disappears.
+
+Use ↑/↓ to select each group, all its unfinished tasks and its most recently completed task, including folded entries. Arrows cross sections only at the boundaries; use `[` or `]` to jump between sections. `↑ … 3 more groups` means 3 groups are hidden above. `↓ … 2 more items` means 2 children are hidden below in this group. `↕` marks a gap in the middle. When space is tight, the heading shows the directions and counts.
 
 ## Reminders
 

@@ -28,6 +28,14 @@ const OPEN_CHILD_CAP = 5;
 const OTHER_GROUP_CAP = 4;
 const childOrdinal = (task: TaskDisplay) => Number(task.id.slice(task.id.indexOf('.') + 1));
 
+/** Selection and expansion share one order. Only the most recent completion stays in the Dock. */
+function dockChildren(items: TaskDisplay[]): TaskDisplay[] {
+  items.sort((a, b) => childOrdinal(a) - childOrdinal(b));
+  const latestDone = items.reduce<TaskDisplay | undefined>((latest, task) =>
+    task.status === 'done' && (!latest || task.updatedAt >= latest.updatedAt) ? task : latest, undefined);
+  return items.filter(task => task.status !== 'done' || task === latestDone);
+}
+
 async function sourceTaskPath(sessionFile: string): Promise<string> {
   // SessionManager.open may initialize/repair a file. Fork seeding only needs the
   // source header, and must not mutate source history or invent a missing identity.
@@ -73,7 +81,7 @@ export class TasksModule {
   private selectedGroup?: string;
   constructor(private binding: SessionBinding, private dock: Dock,
     private child?: { persisted: boolean; assigned?: { id: string; generation?: string; store: TaskStore } }) {
-    dock.register('tasks', { title: 'Tasks', readOnly: true, gapHints: false, rows: selectedId => this.rows(selectedId),
+    dock.register('tasks', { title: 'Tasks', readOnly: true, rootUnit: 'groups', rows: selectedId => this.rows(selectedId),
       summary: () => this.summary(), subtitle: () => this.progressText,
       footer: () => this.completed ? `☑ ${this.completed} completed groups` : '',
       progress: () => { const count = this.progress; return count.total ? count.done / count.total : 0; } });
@@ -249,32 +257,29 @@ export class TasksModule {
     const band = 0.25 / (ranked.length + 1);
     const visible = ranked.map(({group, rank}, index) => ({group, priority: rank + (ranked.length - index) * band}))
       .sort((a, b) => Number(a.group.id) - Number(b.group.id));
-    let otherGroups = 0, tailPriority = 0;
+    let otherGroups = 0;
     for (const {group, priority} of visible) {
-      // Below every focused child (lowest tier is band * 6/7) and above the next group title (band lower).
-      if (group === focus) tailPriority = priority - band * 13 / 14;
-      if (group !== focus && group.status !== 'done' && ++otherGroups > OTHER_GROUP_CAP) continue;
       const parentId = rowKey(group.id);
-      rows.push({ id: parentId, text: taskRow(group, theme), suffix: `${group.progress!.done}/${group.progress!.total}`, priority });
-      if (group !== focus) continue;
-      const items = children.get(group.id)!.sort((a, b) => childOrdinal(a) - childOrdinal(b));
-      const current = currentChild(group, items), currentOrdinal = current ? childOrdinal(current) : 0;
-      const open = items.filter(task => task.status !== 'done').map(task => ({ task, tier: task === current ? 1
-        : task.status !== 'todo' ? 2 : childOrdinal(task) > currentOrdinal ? 3 : 4 }));
-      // A lone omitted task costs the same row as a hint. Keep it instead.
-      const hidden = open.length > OPEN_CHILD_CAP + 1 ? open.length - OPEN_CHILD_CAP : 0;
-      const kept = hidden ? open.sort((a, b) => a.tier - b.tier).slice(0, OPEN_CHILD_CAP) : open;
-      const latestDone = items.reduce<TaskDisplay | undefined>((latest, task) =>
-        task.status === 'done' && (!latest || task.updatedAt >= latest.updatedAt) ? task : latest, undefined);
-      if (latestDone) kept.push({task: latestDone, tier: 5});
-      for (const {task, tier} of kept.sort((a, b) => childOrdinal(a.task) - childOrdinal(b.task))) {
-        rows.push({ id: rowKey(task.id), parentId, text: taskRow(task, theme), priority: priority - band * tier / 7 });
+      const title: DockRow = {id: parentId, text: taskRow(group, theme), suffix: `${group.progress!.done}/${group.progress!.total}`, priority};
+      rows.push(title);
+      const items = children.get(group.id)!;
+      if (group !== focus) {
+        // Idle paints need neither the order nor the labels of collapsed children.
+        title.collapsedChildren = () => dockChildren(items).map(task => rowKey(task.id));
+        title.foldWhenIdle = group.status !== 'done' && ++otherGroups > OTHER_GROUP_CAP;
+        continue;
       }
-      if (hidden) rows.push({id: `overflow:${parentId}`, parentId, priority: priority - band * 6 / 7, selectable: false, text: `… ${hidden} more items`});
+      const entries = dockChildren(items);
+      const current = currentChild(group, entries), currentOrdinal = current ? childOrdinal(current) : 0;
+      const childrenById = entries.map(task => ({task, tier: task === current ? 1 : task.status === 'done' ? 5
+        : task.status !== 'todo' ? 2 : childOrdinal(task) > currentOrdinal ? 3 : 4}));
+      const open = childrenById.filter(({task}) => task.status !== 'done');
+      const folded = new Set(open.length > OPEN_CHILD_CAP + 1 ? open.sort((a, b) => a.tier - b.tier).slice(OPEN_CHILD_CAP) : []);
+      for (const entry of childrenById) {
+        rows.push({id: rowKey(entry.task.id), parentId, text: taskRow(entry.task, theme),
+          priority: priority - band * entry.tier / 7, foldWhenIdle: folded.has(entry)});
+      }
     }
-    // Groups past the cap and groups trimmed by the Dock height share one count in the Dock window.
-    if (otherGroups) rows.push({id: 'overflow:task-groups', priority: tailPriority, selectable: false, text: '',
-      omitted: Math.max(0, otherGroups - OTHER_GROUP_CAP)});
     return rows;
   }
   selectGroup(id?: string): void { this.selectedGroup = id; this.dock.invalidate(); }

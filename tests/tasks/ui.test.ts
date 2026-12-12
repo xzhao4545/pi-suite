@@ -13,7 +13,7 @@ import { TaskStore } from '../../src/tasks/store.ts';
 import { TaskBrowserView, showTask, showTasks } from '../../src/tasks/viewer.ts';
 import { registerTasksCommand } from '../../src/tasks/commands.ts';
 import type { Notifications } from '../../src/runtime/notifications.ts';
-import { terminal } from '../support/terminal.ts';
+import { terminal, terminalUI } from '../support/terminal.ts';
 import { displayText } from '../../src/ui/browser-chrome.ts';
 
 test('task dock and live browser share committed status; important children keep parents within phone budget', async t => {
@@ -23,7 +23,7 @@ test('task dock and live browser share committed status; important children keep
   } as unknown as ExtensionContext;
   const tasks = new TasksModule(binding, dock); binding.bind(ctx); dock.bind(ctx, 6); await tasks.bind(ctx, { reason: 'startup' });
   // Dock row keys carry the source generation; compare logical IDs.
-  const rows = () => tasks.rows().filter(row => row.omitted === undefined).map(row => ({...row, id: row.id.replace(/^task:[^:]+:/, 'task:'),
+  const rows = () => tasks.rows().map(row => ({...row, id: row.id.replace(/^task:[^:]+:/, 'task:'),
     ...row.parentId ? {parentId: row.parentId.replace(/^task:[^:]+:/, 'task:')} : {}}));
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const view = new TaskBrowserView(tui, () => tasks.current(ctx), () => {}, undefined, 'all', refresh => tasks.subscribe(ctx, refresh));
@@ -181,8 +181,7 @@ const persistedTasks = (path: string, generation: string, nextId: number, tasks:
 };
 const savedTask = (id: string, title: string, extra: Record<string, unknown> = {}) =>
   ({id, title, blockedBy: [], jobIds: [], createdAt: 1, updatedAt: 1, ...extra});
-const logicalIds = (rows: {id: string; omitted?: number}[]) =>
-  rows.filter(row => row.omitted === undefined).map(row => row.id.replace(/^task:[^:]+:/, 'task:'));
+const logicalIds = (rows: {id: string}[]) => rows.map(row => row.id.replace(/^task:[^:]+:/, 'task:'));
 
 test('task dock retains the focused group and current child when the height budget shrinks', async t => {
   const root = mkdtempSync(join(tmpdir(), 'pi-suite-task-retention-')), binding = new SessionBinding(), dock = new Dock();
@@ -211,6 +210,52 @@ test('task dock retains the focused group and current child when the height budg
   } finally { tasks.detach(); binding.revoke(); rmSync(root, {recursive: true, force: true}); }
 });
 
+test('Dock arrows traverse folded groups and children in both directions before crossing sections', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pi-suite-task-arrows-')), binding = new SessionBinding(), dock = new Dock();
+  const ctx = taskContext(root, 'arrows'), tui = terminal(32, 80), ui = terminalUI(tui), tasks = new TasksModule(binding, dock);
+  let input!: (key: string) => unknown, opened: string | undefined;
+  Object.assign(ctx.ui, ui, {onTerminalInput(handler: typeof input) { input = handler; return () => {}; }});
+  dock.setOpen('tasks', id => { opened = id; });
+  for (const id of ['agents', 'jobs']) dock.register(id, {title: id, rows: () => [{id, text: id, priority: 1}], open() {}});
+  try {
+    const groups = Array.from({length: 7}, (_, i) => String(i + 1));
+    const data = groups.flatMap(id => {
+      const count = id === '4' ? 8 : 1;
+      return [savedTask(id, 'group', {nextChild: count + 1}), ...Array.from({length: count}, (_, i) =>
+        savedTask(`${id}.${i + 1}`, 'child', {parentId: id, status: 'todo'}))];
+    });
+    persistedTasks(taskPath(root, 'arrows'), 'arrows-generation', 8, data);
+    binding.bind(ctx); dock.bind(ctx, 12); await tasks.bind(ctx, {reason: 'startup'});
+    const check = (id: string) => {
+      const lines = dock.render(80);
+      const selected = lines.filter(line => line.includes(ui.theme.getBgAnsi('selectedBg'))).map(stripVTControlCharacters);
+      assert.equal(selected.length, 1);
+      assert.equal(selected[0].match(/(?:☐ )?([\d.]+|agents|jobs)/)?.[1], id);
+      const text = lines.map(stripVTControlCharacters).join('\n');
+      if (id === '1') assert.match(text, /↓ … 3 more groups/);
+      if (id === '4.4') {
+        assert.match(text, /↑ … 3 more groups[\s\S]*↑ … 3 more items[\s\S]*4\.4 child[\s\S]*↓ … 4 more items[\s\S]*↓ … 3 more groups/);
+        for (const rows of [28, 24, 20, 16]) {
+          Object.assign(tui.terminal, {rows});
+          const compact = dock.render(40).map(stripVTControlCharacters);
+          assert.ok(compact.length <= dock.budget() && compact.every(line => visibleWidth(line) <= 40));
+          assert.match(compact.join('\n'), /4\.4 child/);
+          if (rows === 24) assert.match(compact[0], /Tasks.*↑3 ↓3 groups · ↑3 ↓4 items/);
+          if (rows === 28) assert.match(compact.join('\n'), /↑3 ↓4 items[\s\S]*↑ … 3 more groups[\s\S]*↓ … 3 more groups/);
+        }
+        Object.assign(tui.terminal, {rows: 32});
+      }
+      if (id === '7.1') { assert.match(text, /↑ … 3 more groups/); assert.doesNotMatch(text, /↓ …/); }
+    };
+    const order = [...data.map(task => task.id), 'agents', 'jobs'];
+    input('\x1b[D'); check('1');
+    for (const id of order.slice(1)) { input('\x1b[B'); check(id); }
+    for (const id of order.slice(0, -1).reverse()) { input('\x1b[A'); check(id); }
+    input(']'); check('agents'); input('\x1b[A'); input('\r'); await Promise.resolve();
+    assert.equal(opened, 'task:arrows-generation:7.1');
+  } finally { dock.detach(); tasks.detach(); binding.revoke(); rmSync(root, {recursive: true, force: true}); }
+});
+
 test('task dock caps the expanded group, summarizes overflow, and expands the selected title', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pi-suite-task-window-')), binding = new SessionBinding(), dock = new Dock();
   const tasks = new TasksModule(binding, dock), ctx = taskContext(root, 'window'), tui = terminal(40, 80);
@@ -230,14 +275,12 @@ test('task dock caps the expanded group, summarizes overflow, and expands the se
     binding.bind(ctx); dock.bind(ctx, 12); await tasks.bind(ctx, { reason: 'startup' });
     const rows = tasks.rows();
     const screen = () => dock.render(80).map(stripVTControlCharacters).join('\n');
-    assert.deepEqual(logicalIds(rows.filter(row => row.selectable !== false)),
+    assert.deepEqual(logicalIds(rows.filter(row => !row.foldWhenIdle)),
       ['task:1', 'task:2', 'task:2.1', 'task:2.2', 'task:2.3', 'task:2.6', 'task:2.8', 'task:2.9', 'task:3', 'task:4', 'task:5']);
-    assert.deepEqual(rows.filter(row => row.selectable === false).map(row => row.omitted ?? row.text), ['… 2 more items', 2]);
-    // Two groups exceed the cap and three more do not fit the height; one reserved row counts all five.
-    assert.match(screen(), /│    … 2 more items\n├─ … 5 more groups\n└─────$/);
+    assert.deepEqual(logicalIds(rows.filter(row => row.foldWhenIdle)), ['task:2.4', 'task:2.7', 'task:6', 'task:7']);
+    assert.match(screen(), /├─ ↓ … 5 more groups\n└─────$/);
     assert.equal(dock.render(80).length, 12);
-    assert.match(screen(), /2\.9 focused work\n│    … 2 more items/);
-    assert.doesNotMatch(screen(), /[↑↕] …/);
+    assert.match(screen(), /2\.8 focused work\n│    .*2\.9 focused work/);
 
     input('\x1b[D'); // The first selectable title is Group 1, not the default focus.
     assert.match(screen(), /│    ☐ 1\.6 pending work/, 'a single otherwise omitted child replaces its hint');

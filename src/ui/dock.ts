@@ -11,20 +11,16 @@ export interface DockRow {
   id: string; text: string; priority: number; suffix?: DisplayText; parentId?: string; selectable?: boolean;
   /** Less detailed suffixes, in domain-defined omission order; never change the object's identity. */
   compactSuffixes?: DisplayText[];
-  /**
-   * Marks the source's root tail row: the number of root objects the source already left out.
-   * The Dock window adds the roots it trims, renders `… N more <unit>` and drops the row at zero.
-   * Its priority sets which rows outrank the reservation; rows below it share the remaining height.
-   * Only for sources without generated gap hints, which would count trimmed roots twice.
-   */
-  omitted?: number;
+  /** Collapsed descendants participate in keyboard order without rendering their labels. */
+  collapsedChildren?: () => string[];
+  /** Domain-specific idle limits never restrict keyboard navigation. */
+  foldWhenIdle?: boolean;
 }
 export interface DockSource {
   title: string;
   /** Active selected row in this source, if any; sources can expand around it. */
   rows: (selectedId?: string) => DockRow[];
-  /** Sources with their own overflow rows can opt out of generated gap hints. */
-  gapHints?: boolean;
+  rootUnit?: string;
   summary?: () => string;
   subtitle?: () => string;
   aside?: () => DisplayText;
@@ -35,7 +31,7 @@ export interface DockSource {
   readOnly?: boolean;
 }
 type Section = { id: string; source: DockSource; rows: DockRow[] };
-type Choice = { section: Section; row: DockRow };
+type Choice = { section: Section; rowId: string };
 export function heightBudget(rows: number, maxRows = 12, statusRow = false): number {
   // Native layout adds a blank widget row, a three-row editor and a 2–3 row footer.
   return Math.max(0, Math.min(maxRows, Math.floor(rows / 2) - 1 - 3 - 2 - Number(statusRow)));
@@ -89,16 +85,24 @@ export class Dock implements Component {
         - (sourceOrder.indexOf(b.id) < 0 ? sourceOrder.length : sourceOrder.indexOf(b.id)));
   }
   private choices(sections: Section[]): Choice[] {
-    return sections.flatMap(section => section.source.open ? section.rows.filter(row => row.selectable !== false)
-      .map(row => ({ section, row })) : []);
+    // Expansion changes the painted rows, never the position of a neighbour. In particular,
+    // Up from the next section must land on the last child of a collapsed group.
+    const choices: Choice[] = [];
+    for (const section of sections) if (section.source.open) {
+      for (const row of section.rows) {
+        if (row.selectable !== false) choices.push({section, rowId: row.id});
+        for (const rowId of row.collapsedChildren?.() ?? []) choices.push({section, rowId});
+      }
+    }
+    return choices;
   }
   private reconcile(choices: Choice[]): Choice | undefined {
     if (!choices.length) { this.active = false; return; }
-    const found = choices.findIndex(item => item.section.id === this.selection?.sourceId && item.row.id === this.selection?.rowId);
+    const found = choices.findIndex(item => item.section.id === this.selection?.sourceId && item.rowId === this.selection?.rowId);
     const index = found < 0 ? Math.min(this.selection?.index ?? 0, choices.length - 1) : found;
     const choice = choices[index];
     // Keep identity through reordering; if it disappears, its next neighbour takes the slot.
-    this.selection = { sourceId: choice.section.id, rowId: choice.row.id, index };
+    this.selection = { sourceId: choice.section.id, rowId: choice.rowId, index };
     return choice;
   }
   private layout(): { sections: Section[]; choices: Choice[]; choice?: Choice } {
@@ -106,7 +110,7 @@ export class Dock implements Component {
     if (!this.active) return { sections, choices: [] };
     const previous = this.selection;
     let choices = this.choices(sections), choice = this.reconcile(choices);
-    if (choice && (choice.section.id !== previous?.sourceId || choice.row.id !== previous.rowId)) {
+    if (choice && (choice.section.id !== previous?.sourceId || choice.rowId !== previous.rowId)) {
       // A removed row can move selection to a collapsed group. Use the new
       // group's expanded rows before drawing or computing the next key step.
       sections = this.sections(); choices = this.choices(sections); choice = this.reconcile(choices);
@@ -136,21 +140,21 @@ export class Dock implements Component {
     if (entering) { this.invalidate(); return { consume: true }; }
     if (matchesKey(data, 'up') || matchesKey(data, 'down')) {
       const index = Math.max(0, Math.min(choices.length - 1, this.selection!.index + (matchesKey(data, 'up') ? -1 : 1)));
-      const next = choices[index]; this.selection = { sourceId: next.section.id, rowId: next.row.id, index };
+      const next = choices[index]; this.selection = { sourceId: next.section.id, rowId: next.rowId, index };
       this.invalidate(); return { consume: true };
     }
     if (matchesKey(data, '[') || matchesKey(data, ']')) {
       const sections = [...new Set(choices.map(item => item.section.id))];
       const sectionId = sections[(sections.indexOf(choice.section.id) + (matchesKey(data, '[') ? -1 : 1) + sections.length) % sections.length];
       const index = choices.findIndex(item => item.section.id === sectionId), next = choices[index];
-      this.selection = {sourceId: sectionId, rowId: next.row.id, index};
+      this.selection = {sourceId: sectionId, rowId: next.rowId, index};
       this.invalidate(); return {consume: true};
     }
     if (matchesKey(data, 'enter')) {
       this.deactivate();
       // Input listeners cannot await a reader. Report failures at this user boundary,
       // and fence late imports/readers against a replaced SessionBinding context.
-      void Promise.resolve().then(() => this.context === ctx ? choice.section.source.open!(choice.row.id, ctx) : undefined)
+      void Promise.resolve().then(() => this.context === ctx ? choice.section.source.open!(choice.rowId, ctx) : undefined)
         .catch(error => { if (this.context === ctx) ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); });
       return { consume: true };
     }
@@ -161,11 +165,12 @@ export class Dock implements Component {
   private header(source: DockSource, width: number, selecting = false, compactHint = ''): string {
     const aside = [compactHint ? this.color('dim', compactHint) : '', displayText(source.aside?.() ?? '', this.theme, 'dim')].filter(Boolean).join(' · '), space = Math.max(0, width - visibleWidth(aside) - Number(!!aside));
     const fullHint = `↑↓ select · [ ] section · Enter ${source.readOnly ? 'view' : 'open'} · Esc back`;
-    const label = this.title(source);
-    const hint = selecting ? (visibleWidth(label) + 2 + visibleWidth(fullHint) <= space ? fullHint : '[ ] Enter Esc') : '';
+    const label = this.title(source), shortHint = '[ ] Enter Esc';
+    const fits = (hint: string) => visibleWidth(label) + 2 + visibleWidth(hint) <= space;
+    const hint = !selecting ? '' : fits(fullHint) ? fullHint : compactHint && !fits(shortHint) ? '' : shortHint;
     const title = hint ? truncateToWidth(label, Math.max(0, space - visibleWidth(hint) - 2), '…') : label;
     return this.row({id: 'header', priority: 0, text: title + (hint ? '  ' + this.color('dim', hint)
-      : source.subtitle ? '  ' + this.color('dim', source.subtitle()) : ''), suffix: aside || undefined}, width);
+      : !selecting && source.subtitle ? '  ' + this.color('dim', source.subtitle()) : ''), suffix: aside || undefined}, width);
   }
   private color(kind: 'accent' | 'dim' | 'muted' | 'borderMuted', text: string): string { return this.theme?.fg(kind, text) ?? text; }
   private title(source: DockSource): string { return this.theme?.bold(this.color('accent', source.title)) ?? source.title; }
@@ -194,7 +199,7 @@ export class Dock implements Component {
     if (!focus && rows.length === 1 && source.aside?.() && limit >= 2) return [this.header(source, width), this.row(rows[0], width)];
     if (!focus && (rows.length === 1 || limit <= 3)) return [this.summary(source, rows, width)];
     const tail = limit >= 4 ? 1 : 0;
-    const window = dockWindow(rows, limit - 1 - tail, selectedId, source.title === 'Tasks' ? 'groups' : 'items', source.gapHints);
+    const window = dockWindow(rows, limit - 1 - tail, selectedId, source.rootUnit);
     const shown = window.rows.length ? window.rows : [{id: 'summary', priority: 0, text: source.summary?.() ?? this.row(rows[0], width)}];
     const tree = width >= 40, ratio = source.progress?.() ?? 0;
     const branch = (text: string, index: number): string => this.color(index < Math.round((shown.length + 1) * ratio) ? 'accent' : 'borderMuted', text);
@@ -223,7 +228,7 @@ export class Dock implements Component {
     const recipient = ranked[0]?.id;
     if (recipient) allowances.set(recipient, allowances.get(recipient)! + Math.max(0, limit - allowances.size));
     return sources.flatMap(({id, source, rows}) => allowances.has(id) ? this.section(source, rows, allowances.get(id)!, width,
-      choice?.section.id === id ? choice.row.id : undefined) : []);
+      choice?.section.id === id ? choice.rowId : undefined) : []);
   }
   invalidate(): void { this.tui?.requestRender(); }
 }
