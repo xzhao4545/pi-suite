@@ -45,21 +45,30 @@ export class GoalManager {
     // so it handles the notification without resuming.
     // While running, direct child questions and selected monitor/update events can wake an
     // arranged wait; unrelated settlements remain queued until the wait ends.
-    notifications.setAdmission(ids => {
+    notifications.setAdmission((ids, settling) => {
       const goal = this.goal;
       if (this.fault) return false;
       if (!goal || goal.status !== 'active' || !goal.automatic) return true;
+      // Pi's boundary continuation skips before_agent_start. Leave a Goal wake
+      // (including a result ending goal_wait) for a fresh run if control changed.
+      if (settling && (goal.waiting || ids.includes(this.requestId)) && !this.canContinue) return false;
       return goal.waiting !== 'user' && (!goal.waitFor ||
         ids.some(id => isQuestion(id) || goal.waitFor!.some(waited => id === `job:${waited}:monitor` || id === `job:${waited}:update`)));
     });
   }
   private get requestId(): string { return `goal:${this.goal!.id}`; }
-  private get owned(): boolean {
+  // A notification can start while paused. Remember its identity for explicit
+  // resume without granting ownership, metering or control over the run.
+  private get associated(): boolean {
     return Boolean(this.goal && this.runGoalId === this.goal.id && this.runRevision === this.goal.revision && this.runBinding && this.binding.isCurrent(this.runBinding));
   }
+  private get owned(): boolean { return Boolean(this.runAccess && this.associated); }
   private get executing(): boolean { return this.owned && this.runAccess === 'execute' && this.goal?.status === 'active'; }
+  private get canContinue(): boolean {
+    return this.executing && this.runControlRevision === this.controlRevision && !this.runSignal?.aborted;
+  }
   private currentAccess(ctx: ExtensionContext, signal = ctx.signal): boolean {
-    return Boolean(!this.fault && this.owned && this.runAccess && this.runControlRevision === this.controlRevision && !signal?.aborted && !this.runSignal?.aborted &&
+    return Boolean(!this.fault && this.owned && this.runControlRevision === this.controlRevision && !signal?.aborted && !this.runSignal?.aborted &&
       (!this.runSignal || signal === this.runSignal) && ctx.sessionManager.getSessionId() === this.binding.current?.sessionId);
   }
   contextView(ctx: ExtensionContext): { goal: Goal; access: 'execute' | 'complete' } | undefined {
@@ -259,9 +268,12 @@ export class GoalManager {
       if (!this.goal || this.goal.status === 'completed') throw new Error('No unfinished goal to resume');
       if (this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) throw new Error('Raise the token budget above current usage before resuming');
       const ctx = this.binding.current!.ctx;
-      // An aborted run may still have the goal's ID until it settles, but cannot take over.
-      const inRun = this.owned && this.runAccess && !this.runSignal?.aborted && !ctx.signal?.aborted && !ctx.isIdle();
-      if (inRun && this.executing && this.runControlRevision === this.controlRevision && !this.goal.waiting) return 'running';
+      // goal_wait advances control itself. Other stale controls, even for the
+      // same objective, need a fresh run rather than a grant to an old request.
+      const inRun = this.associated && !this.fault && !ctx.isIdle() && !this.runSignal?.aborted && !ctx.signal?.aborted &&
+        (!ctx.signal || ctx.signal === this.runSignal) &&
+        (this.runControlRevision === this.controlRevision || this.executing && this.goal.waiting === 'jobs');
+      if (inRun && this.executing && !this.goal.waiting) return 'running';
       this.activity.reset(); this.controlRevision++;
       this.goal.status = 'active'; this.goal.automatic = true; delete this.goal.reason;
       this.clearWait(); delete this.goal.error;
@@ -272,7 +284,7 @@ export class GoalManager {
         return 'resumed_in_place';
       }
       // A later explicit resume can also take precedence over an abort still settling.
-      if (this.owned && !ctx.isIdle()) this.restartingRun = true;
+      if (this.runBinding === this.binding.current && (this.runSignal?.aborted || ctx.signal?.aborted)) this.restartingRun = true;
       this.transition('idle'); this.request();
       return ctx.isIdle() ? 'scheduled' : 'waiting_host';
     });
@@ -318,18 +330,17 @@ export class GoalManager {
       }
       this.runControlRevision = this.controlRevision;
       this.runAccess = goal?.status === 'active' && goal.automatic ? 'execute' : goal && userInput ? 'complete' : undefined;
-      this.runGoalId = this.runAccess ? goal!.id : undefined; this.runRevision = goal?.revision; this.runBinding = this.binding.current;
+      this.runGoalId = goal?.id; this.runRevision = goal?.revision; this.runBinding = this.binding.current;
       if (this.executing) { this.cancelRequest(); this.clearWait(); }
       return this.owned;
     });
   }
   async startRun(ctx?: ExtensionContext): Promise<void> {
-    if (!this.owned) return;
+    if (!this.associated) return;
+    // A retry changes the signal, not the control this run was granted.
+    this.runSignal = ctx?.signal;
+    if (!this.canContinue) return;
     await this.change(() => {
-      const nextSignal = ctx?.signal;
-      if (nextSignal !== this.runSignal) this.runControlRevision = this.controlRevision;
-      this.runSignal = nextSignal;
-      if (!this.executing) return;
       this.lastError = undefined; this.activity.start(); this.cancelRequest();
       if (this.goal?.waiting === 'jobs') this.clearWait(); this.transition('running');
     });
@@ -346,7 +357,7 @@ export class GoalManager {
       return;
     }
     const id = this.runGoalId, captured = this.runBinding, store = this.store;
-    if (!id || !captured || !store || !this.binding.isCurrent(captured) || ctx.sessionManager.getSessionId() !== captured.sessionId || event.message.role !== 'assistant') return;
+    if (!this.runAccess || !id || !captured || !store || !this.binding.isCurrent(captured) || ctx.sessionManager.getSessionId() !== captured.sessionId || event.message.role !== 'assistant') return;
     this.lastError = event.message.stopReason === 'error' ? event.message.errorMessage ?? 'Model request failed' : undefined;
     try { await store.account(id, event.message.usage.totalTokens, () => this.binding.isCurrent(captured) && this.store === store); }
     catch (error) {
@@ -359,7 +370,7 @@ export class GoalManager {
     }
   }
   async beforeSettle(event: AgentBeforeSettleEvent): Promise<void> {
-    if (!this.executing || this.runControlRevision !== this.controlRevision) return;
+    if (!this.canContinue) return;
     if (event.outcome === 'error' || event.continue || event.context?.pendingMessages.length) { this.cancelRequest(); this.transition('waiting_host'); return; }
     if (event.outcome === 'aborted') return;
     await this.change(() => {

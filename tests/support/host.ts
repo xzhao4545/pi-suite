@@ -84,7 +84,7 @@ export async function host(options: {
   };
 }
 
-export function goalView(context: TranscriptContext): { goalId: string; revision: number; objective: string; status: string; access: string; budget: number | null } {
+export function goalView(context: TranscriptContext): { goalId: string; revision: number; control: number; objective: string; status: string; access: string; budget: number | null } {
   let view: ReturnType<typeof goalView> | undefined;
   for (const message of context.messages) {
     if (message.role !== 'user') continue;

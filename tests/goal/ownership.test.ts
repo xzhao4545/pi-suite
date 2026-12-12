@@ -66,6 +66,41 @@ test('completion-only user audits preserve original evidence/time and do not gra
   } finally { g.detach(); }
 });
 
+test('a stale notification run leaves the entire resume batch for a fresh run', async () => {
+  const { g, ctx, run, notifications: n, sessionId, sent } = fixture();
+  try {
+    await g.start('Original', ctx); await g.pause(ctx); await run(false);
+    const id = g.goal!.id;
+    await g.messageEnd(usage, ctx); assert.equal(g.goal!.turns, 0);
+    await assert.rejects(g.complete(id, 'Unauthorized', ctx), { code: 'STALE_BINDING' });
+    await g.edit('Revised', undefined, ctx); assert.equal(ctx.signal?.aborted, false);
+    assert.equal(await g.resume(), 'waiting_host');
+    await g.beforeSettle(event); assert.equal(n.beforeSettle(event), undefined);
+    let delivered = 0;
+    n.enqueue(sessionId, 'agent:1', 'Agent done', () => delivered++);
+    assert.equal(n.beforeSettle(event), undefined); assert.equal(delivered, 0);
+    assert.ok(n.has(sessionId, `goal:${id}`));
+    await g.settled(false);
+    Object.assign(ctx, { isIdle: () => true }); n.flush(); n.flush();
+    assert.deepEqual(sent, ['Agent done']); assert.equal(delivered, 1);
+    await run(false); assert.equal(g.contextView(ctx)?.access, 'execute');
+  } finally { g.detach(); }
+});
+
+test('resume supersedes an earlier abort of a notification but not a new Esc', async () => {
+  const { g, ctx, run, notifications, sessionId } = fixture();
+  try {
+    await g.start('Resume safely', ctx); await g.pause(ctx); await run(false);
+    ctx.abort(); assert.equal(await g.resume(), 'waiting_host');
+    assert.equal(g.continuingAfterAbort, true);
+    await g.settled(true); await run(false);
+    assert.equal(g.contextView(ctx)?.access, 'execute');
+    ctx.abort(); assert.equal(g.continuingAfterAbort, false);
+    await g.settled(true); assert.equal(g.goal?.reason?.kind, 'cancelled');
+    assert.equal(notifications.has(sessionId, `goal:${g.goal!.id}`), false);
+  } finally { g.detach(); }
+});
+
 test('mixed notification delivery preserves event identity, omits redundant Goal text and counts callbacks once', async () => {
   const { g, ctx, run, notifications: n, sessionId } = fixture();
   try {

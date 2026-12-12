@@ -16,7 +16,7 @@ Each main session has one current goal, shared by all branches of that session t
 | `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. After Esc, the new text also restarts automatic work. |
 | `/goal edit --tokens 200k` | Change the budget. Raise an exhausted budget, then `/goal resume`. |
 | `/goal pause` | Pause and cancel pending continuation and waits. Progress, usage and evidence are kept. |
-| `/goal resume` | Resume an unfinished goal. If the model is working on your request, that run continues the goal right away. If Pi is busy otherwise, it reports `Goal resumed · waiting` and continues when Pi is idle. |
+| `/goal resume` | Resume an unfinished goal. If the model is handling your message, a background notification or a retry for the same goal, its next request uses the restored permissions. If the current run cannot take over, Pi reports `Goal resumed · waiting` and continues when idle. |
 | `/goal clear` | Remove the goal. |
 
 Objectives are limited to 4000 characters; for longer requirements, point to a file. The budget counts total tokens reported by the provider, including input, output and cache tokens. Without `--tokens` there is no limit.

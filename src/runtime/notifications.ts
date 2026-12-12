@@ -15,7 +15,7 @@ export const isQuestion = (requestId: string): boolean => requestId.startsWith("
 export class Notifications {
   private pending = new Map<string, Map<string, Pending>>();
   private blockers = new Set<symbol>();
-  private admission: (requestIds: string[]) => boolean = () => true;
+  private admission: (requestIds: string[], settling: boolean) => boolean = () => true;
   private idleTimer?: NodeJS.Timeout;
   private deliveries = 0;
   private awaitingUser = false;
@@ -37,12 +37,12 @@ export class Notifications {
   }
 
   // Goal checks request IDs so a queued child question can be distinguished from a result.
-  setAdmission(admission: (requestIds: string[]) => boolean): void { this.admission = admission; }
-  private admitted(sessionId: string): boolean {
+  setAdmission(admission: (requestIds: string[], settling: boolean) => boolean): void { this.admission = admission; }
+  private admitted(sessionId: string, settling = false): boolean {
     const messages = this.pending.get(sessionId);
     if (!messages?.size) return false;
     const ids = [...messages.keys()];
-    return (!this.awaitingUser || ids.some(isQuestion)) && this.admission(ids);
+    return (!this.awaitingUser || ids.some(isQuestion)) && this.admission(ids, settling);
   }
 
   cancel(sessionId: string, id: string): void { this.pending.get(sessionId)?.delete(id); }
@@ -108,7 +108,7 @@ export class Notifications {
     // Existing host/extension work already has a runnable continuation. Leave our batch for
     // the next boundary instead of adding another request or changing its ordering.
     if (event.continue || event.context.pendingMessages.length) return;
-    if (!this.admitted(active.sessionId)) return;
+    if (!this.admitted(active.sessionId, true)) return;
     const message = this.take(active.sessionId);
     ++this.deliveries;
     return { continue: true, entries: [...event.entries, { type: "custom_message", customType: "pi-suite:notification",

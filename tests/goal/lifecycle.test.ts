@@ -122,6 +122,33 @@ test('a running Goal can be replaced without waiting for another user message', 
   } finally { release.resolve(); await h.dispose(); }
 });
 
+test('resume during a paused custom retry steers execute before the next request and restores automatic work', { timeout: 15000 }, async () => {
+  let starts = 0;
+  const h = await host({ extend: pi => { pi.on('before_agent_start', () => { starts++; }); } });
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const views: ReturnType<typeof goalView>[] = [];
+  try {
+    h.faux.setResponses([
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Request failed' }),
+      async context => {
+        views.push(goalView(context)); started.resolve(); await release.promise;
+        return fauxAssistantMessage('Handled the notification');
+      },
+      context => { views.push(goalView(context)); return fauxAssistantMessage('More work remains'); },
+      context => fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(context), reason: 'External work' })),
+    ]);
+    await h.session.prompt('/goal Resume on the next request'); await h.idle();
+    const retry = h.session.sendCustomMessage({ customType: '__retry_trigger', content: 'Retrying.', display: false }, { triggerTurn: true });
+    await started.promise;
+    await h.session.prompt('/goal resume'); await h.session.prompt('/goal resume');
+    release.resolve(); await retry; await h.idle();
+    assert.deepEqual(views.map(v => [v.status, v.access, v.control]), [['paused', 'none', 2], ['active', 'execute', 3]]);
+    assert.equal(starts, 2, 'the retry takes over without a new host run');
+    assert.equal(h.goal()?.waiting, 'jobs'); assert.equal(h.faux.state.callCount, 4);
+    assert.equal(h.goal()?.turns, 4, 'metering resumes at takeover');
+  } finally { release.resolve(); await h.dispose(); }
+});
+
 test('resuming a completion-only run grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
   const h = await host({ compact: true, keepRecentTokens: 0, contextWindow: 12000, reserveTokens: 2000, extend: pi => {
     pi.on('session_before_compact', event => ({ compaction: { summary: 'Compacted safely',
