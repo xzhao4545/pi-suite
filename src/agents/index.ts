@@ -11,7 +11,7 @@ import { sanitizeText } from '../runtime/text.ts';
 import { boundedText } from '../runtime/read.ts';
 import { active, executing, type AgentRecord, type Execution, type ParentScope } from './types.ts';
 import { AGENT_ENTRY, recordsIn } from './records.ts';
-import { groupAgentRuns } from './run-groups.ts';
+import { agentTotals, groupAgentRuns } from './run-groups.ts';
 import { retrySuffix } from './retry.ts';
 import { questionNotification, questionText } from './questions.ts';
 import { agentRuntime } from './runtime.ts';
@@ -63,7 +63,7 @@ export class AgentsModule implements Waitable {
   readonly stale?: string;
   private warned = false;
   private unsubscribe?: () => void;
-  private activityRecords: AgentRecord[] = [];
+  private activityRecords: AgentRecord[][] = [];
   private executingIds: string[] = [];
   private readonly ticker = new PresentationTicker(() => this.status.detailsVisible('agents'), () => this.publishActivities());
   private queued = new Set<string>();
@@ -123,7 +123,7 @@ export class AgentsModule implements Waitable {
     }
     // Pick representatives before filtering; an unread older failure may still notify,
     // but must not keep a row after the latest run has superseded it.
-    this.activityRecords = Array.from(groupAgentRuns(visible.values()).values(), ([record]) => record).filter(record => {
+    this.activityRecords = [...groupAgentRuns(visible.values()).values()].filter(([record]) => {
       const run = this.manager.runs.get(record.runId);
       return active(record.state) || ['failed', 'limited'].includes(record.state) && run && !run.consumed;
     });
@@ -132,18 +132,20 @@ export class AgentsModule implements Waitable {
   }
   private publishActivities(): void {
     const counts = new Map<string, number>();
-    const rows = this.activityRecords.map<DockRow>(snapshot => {
+    const rows = this.activityRecords.map<DockRow>(runs => {
+      const snapshot = runs[0];
       const run = this.manager.runs.get(snapshot.runId), question = Boolean(run?.question);
       const record = run ? this.manager.view(run) : snapshot;
       const state = question ? 'waiting(parent)' : record.state;
       counts.set(state, (counts.get(state) ?? 0) + 1);
       const retry = retrySuffix(run);
       const status: DisplayField[] = [{text: state, state}, ...retry ? [{text: retry, tone: 'dim' as const}] : []];
-      const basic: DisplayField[] = [...status, {text: ` · ${elapsedText(record.elapsedMs ?? 0)}`, tone: 'dim'}];
-      const tools = `${record.toolUses ?? 0} tools`;
+      const totals = agentTotals(record, runs);
+      const basic: DisplayField[] = [...status, {text: ` · ${elapsedText(totals.elapsedMs ?? 0)}`, tone: 'dim'}];
+      const tools = `${totals.toolUses ?? 0} tools`;
       const model = record.model.slice(record.model.indexOf('/') + 1);
       return { id: `agent:${record.runId}`, text: `${sanitizeText(record.name).replace(/[\r\n\t]/g, ' ')} (${sanitizeText(model)})`,
-        suffix: [...basic, {text: ` · ↑${countText(record.usage?.tokens.input ?? 0)} ↓${countText(record.usage?.tokens.output ?? 0)} · ${tools}`, tone: 'dim'}],
+        suffix: [...basic, {text: ` · ↑${countText(totals.usage?.tokens.input ?? 0)} ↓${countText(totals.usage?.tokens.output ?? 0)} · ${tools}`, tone: 'dim'}],
         compactSuffixes: [[...basic, {text: ` · ${tools}`, tone: 'dim'}], basic, status],
         priority: question ? 100 : !active(record.state) ? 80 : record.state === 'stopping' ? 75 : record.state === 'queued' ? 15 : 25 };
     });
@@ -152,7 +154,7 @@ export class AgentsModule implements Waitable {
         ...index ? [{text: ' · ', tone: 'dim' as const}] : [], {text: `${counts.get(state)} ${state}`, state},
       ]);
     this.status.setActivities('agents', this.executingIds, rows, aside);
-    this.ticker.update(this.activityRecords.some(record => active(record.state)));
+    this.ticker.update(this.activityRecords.some(([record]) => active(record.state)));
   }
   private revision(record: AgentRecord): string { return `${record.state}:${record.background}:${record.sessionFile ?? ''}:${record.endedAt ?? ''}:${record.model}:${record.thinking}:${JSON.stringify(record.individual)}`; }
   private refresh(): void {

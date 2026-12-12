@@ -36,9 +36,9 @@ Top-level sessions are saved to disk by default (`agents.persistSessions`). The 
 | --- | --- |
 | `agent_start` | `prompt`, `type?`, `name?`, `background?`, `model?`, `thinking?`, `maxTurns?`, `taskId?` with `taskGeneration?`, `inheritContext?`, `isolated?`, `schedule?`. |
 | `agent_list` | `state?` (`active` default, `queued`, `finished`, `all`), `scope?` (`session` default, `workspace`), `agentId?`, `cursor?`, `limit?` (default 10, max 100). |
-| `agent_get` | `id`, `runId?`, `detail?`. Shows state, activity, model, thinking, task and any pending question; once the run has ended, also its result (up to 2 KiB, the rest with `agent_read`). `detail: true` adds sources, context use, token usage and active jobs. |
+| `agent_get` | `id`, `runId?`, `detail?`. Shows state, activity, model, thinking, task and any pending question; once the run has ended, also its result (up to 2 KiB, the rest with `agent_read`). `detail: true` adds sources, context use, token usage and active jobs. Omit `runId` to also get session totals. |
 | `agent_read` | `id`, `runId?`, `stream?` (`transcript` while active, `result` once settled), and the [shared reading parameters](../../concepts.md#reading-output). |
-| `agent_send` | `id`, `message`. Returns `answered`, `steered`, `queued` or `resumed`. Only the direct parent can send. |
+| `agent_send` | `id`, `message`. Only when resuming a finished agent, optionally pass `model` or `thinking` to set per-agent overrides. Returns `answered`, `steered`, `queued` or `resumed`. Only the direct parent can send. |
 | `agent_stop` | `id`, `runId?`. Stops the run subtree and its jobs. |
 | `agent_workflow` | See [Workflows](workflows.md). |
 
@@ -82,11 +82,11 @@ Set `agents.mentions` to `false` to turn this off.
 | `m` | Message the run, or answer its question. On a finished agent, resume it. |
 | `r` | Agents with several runs: list every run of that agent, newest first. |
 | `j` | Jobs created by this run. |
-| `c` | Change model and thinking for this run's next request. |
+| `c` | On the latest writable run, set model and thinking for the agent's next request. |
 | `b` | Move a running foreground run to the background. |
 | `x` twice | Stop the run subtree, or cancel a queued run. On a finished run with leftover jobs, clean up those jobs. You can keep reading, switch pages, control another run or exit while cleanup continues. |
 
-Runs shows one row per agent, using its latest run. The preview shows `model · thinking`, compact token counts and runtime, and the percentage of prompt tokens read from cache for that run. The message prompt reads `Message <name>`, `Resume <name>` or `Answer parent question`. Only the agent's latest run accepts messages.
+Runs shows one row per agent, using its latest run. The preview shows `model · thinking`, compact token counts and runtime, and the percentage of prompt tokens read from cache. Dock, Runs and the latest transcript show session totals. Details also shows the current run and original task; press `r` for individual runs. Context usage reflects the current model's window, not a sum. The message prompt reads `Message <name>`, `Resume <name>` or `Answer parent question`. Only the agent's latest run accepts messages.
 
 Records from other sessions or branches in Workspace scope are marked **Read only**. You can read them, but cannot message, stop or reconfigure them.
 

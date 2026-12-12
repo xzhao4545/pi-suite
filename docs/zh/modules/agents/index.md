@@ -36,9 +36,9 @@ agents 模块运行子代理：同一进程中的 Pi 子会话，各自拥有提
 | --- | --- |
 | `agent_start` | `prompt`、`type?`、`name?`、`background?`、`model?`、`thinking?`、`maxTurns?`、`taskId?` 与 `taskGeneration?`、`inheritContext?`、`isolated?`、`schedule?`。 |
 | `agent_list` | `state?`（默认 `active`，可选 `queued`、`finished`、`all`）、`scope?`（默认 `session`，可选 `workspace`）、`agentId?`、`cursor?`、`limit?`（默认 10，最大 100）。 |
-| `agent_get` | `id`、`runId?`、`detail?`。显示状态、活动、模型、thinking、任务和待回答的问题；run 结束后还显示结果（最多 2 KiB，其余用 `agent_read`）。`detail: true` 增加来源、上下文占用、token 用量和活动 job。 |
+| `agent_get` | `id`、`runId?`、`detail?`。显示状态、活动、模型、thinking、任务和待回答的问题；run 结束后还显示结果（最多 2 KiB，其余用 `agent_read`）。`detail: true` 增加来源、上下文占用、token 用量和活动 job。不传 `runId` 时还提供会话累计统计。 |
 | `agent_read` | `id`、`runId?`、`stream?`（活动时默认 `transcript`，结束后默认 `result`），以及 [共享读取参数](../../concepts.md#读取输出)。 |
-| `agent_send` | `id`、`message`。返回 `answered`、`steered`、`queued` 或 `resumed`。只有直接父级可以发送。 |
+| `agent_send` | `id`、`message`。仅在恢复已结束的子代理时可附加 `model`、`thinking`，指定的字段成为该子代理的覆盖。返回 `answered`、`steered`、`queued` 或 `resumed`。只有直接父级可以发送。 |
 | `agent_stop` | `id`、`runId?`。停止该运行子树及其 job。 |
 | `agent_workflow` | 见 [Workflow](workflows.md)。 |
 
@@ -82,11 +82,11 @@ agents 模块运行子代理：同一进程中的 Pi 子会话，各自拥有提
 | `m` | 向该运行发送消息，或回答它的问题。子代理已结束时使其恢复。 |
 | `r` | 子代理有多次运行时：列出它的全部运行，新的在前。 |
 | `j` | 该运行创建的 job。 |
-| `c` | 修改该运行下一次请求使用的模型和 thinking。 |
+| `c` | 在最新可写记录上设置该子代理下一次请求使用的模型和 thinking。 |
 | `b` | 把运行中的前台运行转为后台。 |
 | 按两次 `x` | 停止运行子树，或取消排队中的运行。已结束但仍有残留 job 的运行，则清理这些 job。清理期间可继续阅读、切页、操作其他运行或退出。 |
 
-Runs 每个子代理占一行，取其最新的运行。预览显示 `model · thinking`、简写的 token 数和运行时长，以及本次运行从缓存读取的提示词 token 占比。消息提示为 `Message <名称>`、`Resume <名称>` 或 `Answer parent question`。只有子代理的最新运行接收消息。
+Runs 每个子代理占一行，取其最新的运行。预览显示 `model · thinking`、简写的 token 数和运行时长，以及从缓存读取的提示词 token 占比。Dock、Runs 和最新对话的统计跨运行累计，详情另列本次执行和原始任务；`r` 查看单次记录。上下文占用反映当前模型窗口，不累加。消息提示为 `Message <名称>`、`Resume <名称>` 或 `Answer parent question`。只有子代理的最新运行接收消息。
 
 Workspace 范围中来自其他会话或其他分支的记录标为 **Read only**，可以阅读，但不能发送消息、停止或修改配置。
 

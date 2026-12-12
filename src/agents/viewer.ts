@@ -19,7 +19,8 @@ import { ViewerNavigation } from '../ui/viewer/navigation.ts';
 import { agentInformation } from '../ui/viewer/agent-information.ts';
 import { WORKING_INTERVAL_MS, workingLine } from '../ui/working.ts';
 import { PresentationTicker } from '../ui/ticker.ts';
-import { agentDetails } from './viewer-info.ts';
+import { agentDetails, nextSettings } from './viewer-info.ts';
+import { agentTotals, compareRunRecency } from './run-groups.ts';
 import { showDetails } from '../ui/details.ts';
 import { displayName as jobName, jobCompactStatus, jobStatus } from '../jobs/index.ts';
 import { browse, browseState, compareActivity } from '../ui/browser.ts';
@@ -81,7 +82,8 @@ export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 
     if (!active(run.record.state) || run.record.state === 'queued' || run.record.state === 'stopping') return false;
     return run.question ? agents.manager.questionVisible(record, scope) : agents.manager.visible(record, scope);
   };
-  return { get, canStop, canMessage, stop, busy, pending };
+  const canEditModel = () => !readonly && agents.manager.get(id).record.runId === runId();
+  return { get, canStop, canMessage, canEditModel, stop, busy, pending };
 }
 
 export function agentMessage(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope' | 'admitSend'>, id: string, runId: string,
@@ -115,14 +117,22 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
   let release = manager.retain(runId);
   let content: Transcript | undefined, reader: ScrollView | undefined;
   let revision: ReturnType<typeof transcript> = [], transcriptError: string | undefined;
-  const { get, canStop, canMessage, stop, pending } = agentControls(ctx, agents, id, () => runId, readonly);
+  const { get, canStop, canMessage, canEditModel, stop, pending } = agentControls(ctx, agents, id, () => runId, readonly);
+  // Only settled predecessors are immutable; refresh the representative on every paint.
+  const runs = () => {
+    if (!follow) return [get().record];
+    const scope = agents.scope(ctx);
+    return manager.records().filter(item => item.id === id && (readonly || manager.visible(item, scope) || item.runId === runId))
+      .sort(compareRunRecency);
+  };
+  let group = runs();
   const syncRun = () => {
     if (!follow) return;
     const latest = manager.get(id).record.runId;
     if (latest === runId) return;
     const releaseNext = manager.retain(latest);
     release(); release = releaseNext; runId = latest;
-    transcriptError = undefined;
+    group = runs(); transcriptError = undefined;
   };
   const suiteLookup = agents.customRendererLookup();
   // Look up the current child lazily: a successor may still be binding its extensions.
@@ -143,17 +153,21 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
       await openReading<void>(ctx, (tui, theme, keys, done) => {
         const body = content ??= new Transcript(tui, get().record.cwd, name => get().run?.renderers?.get(name) ?? agents.renderer(name), { theme, ...lookup });
         const view = new DetailsView(tui, () => '', body, done, [
+          { key: 'c', label: 'Model / thinking', available: canEditModel, run: () => { action = 'model'; done(); } },
           { key: 'm', label: 'Message', available: canMessage, input: () => agentMessage(ctx, agents, id, runId, readonly, config,
             ({action}) => { if (action === 'resumed') view.reader.follow(); }) },
           { key: 'd', label: 'Details', run: () => { action = 'details'; done(); } },
           { key: 'o', label: 'Tools', run: () => { body.toggleTools(); view.invalidate(); } },
           { key: 'h', label: 'Thinking', run: () => { body.toggleThinking(); view.invalidate(); } },
           { key: 'j', label: 'Jobs', available: () => jobs !== undefined, run: () => { action = 'jobs'; done(); } },
-          { key: 'c', label: 'Model / thinking', available: () => !readonly, run: () => { action = 'model'; done(); } },
           { label: 'Background', key: 'b', available: () => !readonly && agents.manager.canSendToBackground(id, runId), run: () => { agents.manager.sendToBackground(id, runId); } },
           { label: 'Stop subtree', key: 'x', confirm: true, target: () => runId, available: canStop, run: stop },
         ], reader, theme, {title: false, navigation, keys, pending,
-          bottom: width => agentInformation(get().record, Boolean(get().run?.question), readonly, view.reader, width, theme),
+          bottom: width => {
+            const { record, run } = get();
+            const summary = group.length > 1 ? { ...record, ...agentTotals(record, group) } : record;
+            return agentInformation(summary, Boolean(run?.question), readonly, view.reader, width, theme, follow ? nextSettings(record) : undefined);
+          },
           status: () => ['starting', 'running'].includes(get().record.state) ? workingLine(theme) : undefined});
         if (!reader) view.reader.follow();
         reader = view.reader;
@@ -186,7 +200,7 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
     if (!action || navigation.closed) return;
     // Only navigation hands off focus. Keep the reader and its run lease across nested pages.
     try {
-      if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}), 'text', navigation);
+      if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}, false, group), 'text', navigation);
       else await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
   } } finally { unsubscribe(); unsubscribeOutput?.(); release(); }

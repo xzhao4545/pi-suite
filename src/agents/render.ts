@@ -9,6 +9,7 @@ import type { StopOutcome } from '../runtime/tools.ts';
 import type { JobSummary } from '../jobs/types.ts';
 import type { ScheduledAgent } from './schedules/store.ts';
 import type { AskParams } from '../ask/schema.ts';
+import type { agentTotals } from './run-groups.ts';
 import { usageText, type agentSummary } from './index.ts';
 
 type Summary = ReturnType<typeof agentSummary>;
@@ -57,11 +58,13 @@ export const listRenderers = toolRenderers<{ agentId?: string; state?: string; s
     ...agent.error ? [{ label: 'error', value: agent.error, tone: 'error' as const }] : [],
   ]), ...data.nextCursor ? [{ label: 'more', value: 'next page available', tone: 'warning' as const }] : []],
 });
-export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details & { jobs?: JobSummary[]; jobsUnavailable?: string }>({
+export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details & { totals?: ReturnType<typeof agentTotals>; jobs?: JobSummary[]; jobsUnavailable?: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent', summary: agentDisplayName(args.id, args.runId) }),
   collapsed: data => ({ ...stateLine(data.question ? 'waiting(parent)' : data.agent.state), title: data.agent.name,
     meta: [{ text: data.question ? 'question pending' : data.agent.state, tone: stateLine(data.question ? 'waiting(parent)' : data.agent.state).tone! }] }),
-  expanded: ({ agent, question, jobs, jobsUnavailable }, args) => [...agentFields(agent),
+  expanded: ({ agent, totals, question, jobs, jobsUnavailable }, args) => [...agentFields(agent),
+    ...totals && totals.runs > 1 ? [{ label: 'session', value: `turns ${totals.turns ?? 0} · tools ${totals.toolUses ?? 0} · ${((totals.elapsedMs ?? 0) / 1000).toFixed(1)}s` },
+      ...totals.usage ? [{ label: 'session usage', value: usageText(totals, '')! }] : []] : [],
     ...question ? (question.questions ?? [question]).flatMap(item => [
       ...item.question !== undefined ? [{ label: 'question', value: item.question }] : [],
       ...item.options ? [{ label: 'options', value: item.options.map(option => typeof option === 'string' ? option : option.title).join(', ') }] : [],

@@ -37,6 +37,8 @@ export interface AgentRecord {
   taskId?: string; taskGeneration?: string; handle?: string; alias?: string; scheduleId?: string; workflowId?: string; description?: string;
   structuredJson?: string; structuredRetried?: boolean; compactionCount?: number;
   turns?: number; toolUses?: number; activity?: string; lastUpdateAt?: string;
+  /** Explicit first-launch choices, independent of subsequent edits and SDK clamping. */
+  launch?: ModelOverrides;
   individual?: ModelOverrides;
 }
 export type StartAgent = {
@@ -75,6 +77,7 @@ export interface Execution {
   taskStore?: TaskStore;
   controller: AbortController; done: PromiseWithResolvers<AgentRecord>; chargedPool?: Pool;
   startedMonotonic?: number; session?: AgentSession; sessionManager?: SessionManager; entries?: SessionEntry[]; question?: PendingQuestion;
+  resumeLeafId?: string;
   settled?: boolean; terminated?: boolean; streamingEntry?: SessionEntry;
   liveResults?: Map<string, SessionEntry>; renderers?: Map<string, ToolRenderers>;
   customRenderers?: Pick<ExtensionRunner, 'getMessageRenderer' | 'getEntryRenderer'>;

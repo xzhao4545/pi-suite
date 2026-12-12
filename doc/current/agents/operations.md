@@ -8,7 +8,7 @@
 | `agent_list` | `state` 为 `active`（默认）、`queued`、`finished` 或 `all`。`active` 不含排队，`finished` 不含活动和排队。`scope` 默认 `session`，也可选 `workspace`。`agentId` 可与两者组合。用 `cursor`、`limit` 分页，默认 10 条、最多 100 条，正文预算约 4 KiB；`more` 保留筛选参数，列表给出每条记录的 `runId`。 |
 | `agent_get` | `id`、可选 `runId` 与 `detail`。查看当前或指定 run，含完整待答问题；run 结束后附结果正文（最多 2 KiB，超出附 `full:` 的 agent_read 入口）；`detail:true` 补充来源、上下文、用量和所属活动 job。字段见 [进度与结果通知](progress.md#agent_get-与执行历史)。 |
 | `agent_read` | `id`、可选 `runId` 和 `stream`。活动或排队时默认 `transcript`，结束后默认 `result`（错误和结果正文）；可显式指定任一流。`offset`、`limitBytes`、`search`、`context` 见 [输出读取](../jobs/index.md#输出读取)。读取 transcript 可查看输入、thinking、工具调用和输出。 |
-| `agent_send` | `id`、`message`。返回 `answered`（答复待答问题）、`steered`（引导执行）、`queued`（暂存消息）或 `resumed`（恢复会话）。仅直接父级可发送，并须符合当前分支的可见范围。 |
+| `agent_send` | `id`、`message`，恢复已结束的 agent 时另可指定 `model`、`thinking` 作为[单个 agent 的覆盖](models.md#解析与来源)。活动期间传入任一字段返回 INVALID_ARGS，不发送消息。返回 `answered`（答复待答问题）、`steered`（引导执行）、`queued`（暂存消息）或 `resumed`（恢复会话）。仅直接父级可发送，并须符合当前分支的可见范围。 |
 | `agent_stop` | `id`、可选 `runId`。等待停止和清理，返回状态和 `cleanup`。范围、重复调用和清理结果见 [停止与 job 清理](runtime.md#停止与-job-清理)。 |
 | `agent_workflow` | `script`、`scriptPath` 或 `name` 三选一，可选 `args`、`resumeFromRunId`；后台启动，返回 `wf_` ID 和保存路径。见 [Workflow 操作](workflow/operations.md)。 |
 | `wait` | 按 `any` 或 `all` 等待 job、agent 和 workflow ID；结果、问题和其他事件共用返回结构。同一 agent 的其他未读 run 放在 `others`；超时或取消只结束等待。 |
@@ -62,13 +62,13 @@ Agents 行显示 `名称 (modelId) · 状态 · 耗时 · ↑输入 ↓输出 ·
 | Enter | 打开 Transcript；排队记录打开任务详情。 |
 | `m` / `j` | [消息](#消息) / [所属 Jobs](#所属-jobs)，可用时显示。对已结束的最新 run，`m` 恢复该 agent。 |
 | `r` | 所选 agent 有多个 run 时打开其 run 列表：每个 run 一行，以 run ID 为名，新的在前，不提供范围和状态切换；Enter 和其余动作按所选 run 执行。 |
-| `c` | 编辑单个 agent 的 [模型与 thinking 覆盖](models.md#单个-agent)。 |
+| `c` | 编辑最新可写 run 的[模型与 thinking 覆盖](models.md#单个-agent)。 |
 | `b` | 将仍有前台工具调用等待的顶级普通 run [转为后台](runtime.md#前台后台与转后台)。 |
 | `x` 两次 | 停止子树、取消排队，或清理已结束 run 留下的活动 job；均按选定 run 执行。等待清理期间可切页、操作其他 run 或退出，结果通过通知报告。 |
 
-每个 agent 一行，代表行取该 agent 最新的 run（按创建时间、run ID 倒序），状态筛选和行内状态都按代表行判断。活动和排队记录在前，按最近更新、启动、创建时间依次取可用值并倒序。其余先取结束时间，无则用同一规则。行内显示状态和时长：排队显示等待时长，未启动显示 `not started`，其余显示执行时长；等待 [自动恢复](runtime.md#网络与上游错误自动恢复) 的排队 run 在状态后附 `retry <次数>/<上限>`。预览显示任务正文、`model · thinking`、上下文占用与窗口、工具次数、用量、缓存命中率和时长；`Tokens` 用 `k`/`M`/`B`，`Runtime` 用 `s`/`m`/`h`/`d` 等单位缩写。统计口径见 [执行与记录](runtime.md)。页签和子页往返保留查询与阅读位置，范围和状态的每种组合各自保存所选 run ID。
+每个 agent 一行，代表行取该 agent 最新的 run（按创建时间、run ID 倒序），状态筛选和行内状态都按代表行判断。活动和排队记录在前，按最近更新、启动、创建时间依次取可用值并倒序。其余先取结束时间，无则用同一规则。行内显示状态和时长：排队显示等待时长，未启动显示 `not started`，其余显示执行时长；等待 [自动恢复](runtime.md#网络与上游错误自动恢复) 的排队 run 在状态后附 `retry <次数>/<上限>`。预览显示任务正文、`model · thinking`、上下文占用与窗口、工具次数、用量、缓存命中率和时长；`Tokens` 用 `k`/`M`/`B`，`Runtime` 用 `s`/`m`/`h`/`d` 等单位缩写。多次执行的预览区分 Session 累计和 Current run，分别保留原任务和本次输入。`r` 历史列表展示各次执行。统计口径见 [进度](progress.md#agent_get-与执行历史)。页签和子页往返保留查询与阅读位置，范围和状态的每种组合各自保存所选 run ID。
 
-进入 Workspace 时发现持久历史，输入过滤只查已加载记录。其他会话或分支的已结算记录标为 `Read only`，可打开 Transcript 和只读 Jobs；不显示消息、设置、转后台或停止/清理动作。当前会话及分支可见的结束记录仍可修改恢复时使用的模型覆盖或清理活动 job。浏览不切换主会话，也不转移记录或通知。完整限制见 [查询与操作归属](history.md#查询与操作归属)。
+进入 Workspace 时发现持久历史，输入过滤只查已加载记录。其他会话或分支的已结算记录标为 `Read only`，可打开 Transcript 和只读 Jobs；不显示消息、设置、转后台或停止/清理动作。当前会话及分支可见的最新结束记录可修改恢复时使用的模型覆盖，已结束记录仍可清理活动 job。浏览不切换主会话，也不转移记录或通知。完整限制见 [查询与操作归属](history.md#查询与操作归属)。
 
 ### 其他页面
 

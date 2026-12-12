@@ -1,10 +1,9 @@
 import type { Model } from '@earendil-works/pi-ai';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
-import { clampThinkingLevel } from '@earendil-works/pi-ai/compat';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { SuiteConfig } from '../runtime/config.ts';
 import { agentTypeLocations, agentTypeModelAfterClear, writeAgentType } from '../runtime/config-edit.ts';
-import { resolveModel, resolveSettings } from './models.ts';
+import { launchSettings, resolveModel, resolveSettings } from './models.ts';
 import { agentTypes } from './catalog.ts';
 import { active, type AgentType, type ModelOverrides } from './types.ts';
 import { ToolError } from '../runtime/errors.ts';
@@ -25,7 +24,8 @@ export async function chooseModelSettings(ctx: ExtensionContext, title: string, 
   const model = selected || undefined;
   const effective = model ? resolveModel(ctx, model, title) : inherited();
   const levels = ['', ...effective ? getSupportedThinkingLevels(effective) : ['off' as const]];
-  const thinking = await selectValue(ctx, `${title} · Thinking`, levels.map(value => ({ value, label: value || 'No override' })), initial.thinking ?? '', {navigation});
+  const thinking = await selectValue(ctx, `${title} · Thinking`, levels.map(value => ({ value, label: value || 'No override' })),
+    initial.thinking && levels.includes(initial.thinking) ? initial.thinking : '', {navigation});
   if (thinking === undefined) return;
   return { model, thinking: thinking ? thinking as ModelOverrides['thinking'] : undefined };
 }
@@ -59,19 +59,19 @@ export async function updateAgentModel(manager: AgentManager, ctx: ExtensionCont
   if (run && active(record.state)) {
     // Clearing an individual override restores this execution's launch choices. Type edits
     // made afterwards must not leak into a running or queued execution through this action.
-    const request = { ...run.request,
-      model: changes.model === undefined ? run.request.model : undefined,
-      thinking: changes.thinking === undefined ? run.request.thinking : undefined };
-    const resolved = resolveSettings(run.parent.ctx, run.type, request, run.config, changes);
+    const resolved = resolveSettings(run.parent.ctx, run.type, { prompt: '' }, run.config, changes, launchSettings(record));
     const session = run.session;
     if (session) {
       await session.setModel(resolved.model, { persist: false });
       session.setThinkingLevel(resolved.thinking, { persist: false });
       run.record.contextUsage = session.getContextUsage();
     }
-    if (!run.settled) Object.assign(run.record, { model: `${resolved.model.provider}/${resolved.model.id}`, modelSource: resolved.modelSource,
-      thinking: session?.thinkingLevel ?? resolved.thinking, thinkingSource: resolved.thinkingSource });
-    run.model = resolved.model;
+    if (!run.settled) {
+      if (!session && run.record.model !== `${resolved.model.provider}/${resolved.model.id}`) run.record.contextUsage = undefined;
+      Object.assign(run.record, { model: `${resolved.model.provider}/${resolved.model.id}`, modelSource: resolved.modelSource,
+        thinking: session?.thinkingLevel ?? resolved.thinking, thinkingSource: resolved.thinkingSource });
+      run.model = resolved.model;
+    }
   }
   if (run) run.record.individual = changes;
   else manager.restore([{ ...record, individual: changes }]);
@@ -83,13 +83,21 @@ export async function editAgentModel(ctx: ExtensionContext, manager: AgentManage
   const inherited = () => {
     // Records stay editable after their type is disabled: the enabled check runs in
     // resolveType when a new execution starts, not here. Look the type up without that check.
-    const type = run?.type ?? agentTypes(ctx.cwd, getAgentDir(), { trusted: ctx.isProjectTrusted(), packageGate: config.agents.packageAgents }).find(type => type.name === record.type);
+    const live = run && !run.settled ? run : undefined;
+    const type = live?.type ?? agentTypes(ctx.cwd, getAgentDir(), { trusted: ctx.isProjectTrusted(), packageGate: config.agents.packageAgents }).find(type => type.name === record.type);
     if (!type) throw new ToolError('AGENT_TYPE', `Unknown agent type: ${record.type}. Restore its definition before clearing the model override.`);
-    return resolveSettings(run?.parent.ctx ?? ctx, type, run?.request ?? { prompt: '' }, run?.config ?? config).model;
+    return resolveSettings(live?.parent.ctx ?? ctx, type, { prompt: '' }, live?.config ?? config, undefined, launchSettings(record)).model;
   };
-  const changes = await chooseModelSettings(ctx, `${id} (${record.runId}) · next request`, record.individual ?? {}, inherited, navigation);
+  const launch = launchSettings(record);
+  const initial = { model: record.individual?.model ?? launch.model ?? record.model,
+    thinking: record.individual?.thinking ?? launch.thinking ?? record.thinking };
+  const changes = await chooseModelSettings(ctx, `${id} (${record.runId}) · next request`, initial, inherited, navigation);
   if (!changes) return;
-  // A selector may outlive a resume; bind the write to the run opened, never the agent's latest run.
+  // Preselection is a preview, not a request to pin fields inherited from the launch or type.
+  if (changes.model === initial.model && !record.individual?.model) changes.model = undefined;
+  if (changes.thinking === initial.thinking && !record.individual?.thinking) changes.thinking = undefined;
+  // A selector can outlive its run. Never edit a historical copy or redirect to a successor.
+  if (manager.get(id).record.runId !== record.runId) throw new ToolError('NOT_RUNNING', `${id} has resumed. Edit its latest run.`, id);
   await updateAgentModel(manager, ctx, id, changes, record.runId);
-  ctx.ui.notify(`${id} (${record.runId}): model/thinking applies to its next request`);
+  ctx.ui.notify(`${id} · next request: ${changes.model ?? 'No override'} · thinking: ${changes.thinking ?? 'No override'}`);
 }

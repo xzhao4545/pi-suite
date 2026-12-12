@@ -11,6 +11,7 @@
 - [等待用户与 Goal 控制命令、插入消息](./pi-suite/goal/await-user-control.md) — `/goal <目标>`、恢复工作的 `/goal edit` 解除等待，为续跑中止旧运行不进入等待；运行中送达的用户消息解除等待。全量 289/289 与 typecheck 通过。
 - [Responses 密文失效恢复](./pi-suite/goal/responses-cipher-recovery.md) — 网关切换上游账号后，移除无法解密的历史 reasoning 并继续；ID 与密文修复在同一阶段各一次，隔离记录 version 2 只存密文哈希。Responses 测试 12/12、typecheck 通过，cpa 网关实际会话自动继续。
 - [工具与通知渲染完善](./pi-suite/ui/render-coverage.md) — 通知按来源折叠、job 屏幕共用渲染、Transcript 使用注册的渲染器、StructuredOutput 与错误折叠、展开只显示 details 字段、workflow 快照回放、Details 着色；全量 260/260 与 typecheck 通过。
+- [子代理手动恢复的模型、统计与换模反馈](./pi-suite/agents/agent-resume.md) — 跨 run 保留显式模型与 thinking，展示会话累计和单次统计，支持恢复时换模。
 - [Agent UX 改进](./pi-suite/agents/agent-ux-improvements.md) — Runs 页恢复已结束的 agent、同一 agent 只占一行、网络或上游错误自动恢复同一 agent、wait 显示等待时长。
 - [Goal 暂停与用户轮](./pi-suite/goal/goal-pause.md) — 暂停只停止自动续跑，按暂停原因决定用户消息是否恢复。
 - [用户文档首版与审查修正](./pi-suite/user-docs-review.md) — README 与 docs 中英文、MIT 许可，独立模型审查及代码与文档修正。

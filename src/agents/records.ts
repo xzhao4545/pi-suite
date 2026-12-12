@@ -5,11 +5,13 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { ToolError } from '../runtime/errors.ts';
 import { objectId } from '../runtime/tools.ts';
+import { thinkingSchema } from './schema.ts';
 import { active, type AgentRecord, type Execution } from './types.ts';
 
 export const AGENT_ENTRY = 'pi-suite:agent-record';
 const string = Type.String();
 const agentId = objectId('agent', 'agent_3fa1c2d0'), runId = objectId('run', 'run_3fa1c2d0');
+const overrides = Type.Object({model: Type.Optional(string), thinking: Type.Optional(thinkingSchema)});
 const recordSchema = Type.Object({
   version: Type.Literal(1), id: agentId, runId, type: string, name: string, prompt: string, cwd: string,
   ownerSessionId: string, anchorEntryId: Type.Union([string, Type.Null()]), ancestors: Type.Array(runId),
@@ -22,7 +24,7 @@ const recordSchema = Type.Object({
     ['input', 'output', 'cacheRead', 'cacheWrite', 'total'].map(key => [key, Type.Number()]))), cost: Type.Number()})),
   contextUsage: Type.Optional(Type.Object({ tokens: Type.Union([Type.Number(), Type.Null()]), contextWindow: Type.Number(),
     percent: Type.Union([Type.Number(), Type.Null()]) })),
-  result: Type.Optional(string), error: Type.Optional(string), individual: Type.Optional(Type.Object({model: Type.Optional(string), thinking: Type.Optional(string)})),
+  result: Type.Optional(string), error: Type.Optional(string), individual: Type.Optional(overrides), launch: Type.Optional(overrides),
 }, {additionalProperties: true});
 /** Validate saved suite data once, before it can enter Manager or workflow history. */
 export function decodeAgentRecord(value: unknown, source = 'session entry'): AgentRecord {

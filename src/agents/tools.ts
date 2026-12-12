@@ -11,6 +11,7 @@ import { thinkingSchema } from './schema.ts';
 import { questionText } from './questions.ts';
 import { AgentsModule, agentSummary, resultBody, summaryLine, usageText } from './index.ts';
 import { active, executing, recordWorkspace } from './types.ts';
+import { agentTotals } from './run-groups.ts';
 import { transcript, transcriptText } from './records.ts';
 import type { AgentScheduler } from './schedules/index.ts';
 import type { JobsModule } from '../jobs/index.ts';
@@ -113,25 +114,29 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
     parameters: getSchema, prepareArguments: checkedArguments(getSchema, queryHint),
     async execute(_id, params, signal, _update, ctx) {
       const scope = agents.scope(ctx), { record, run } = await agents.manager.lookup(params.id, scope, config(), params.runId, signal);
+      const runs = params.runId ? [record] : agents.manager.records().filter(item => item.id === record.id);
+      const totals = agentTotals(record, runs);
       const lines = [summaryLine(record) + (!agents.manager.visible(record, scope) ? ' · read-only' : ''),
         `model: ${record.model} · thinking: ${record.thinking} · turns ${record.turns ?? 0} · tools ${record.toolUses ?? 0}${record.taskId ? ` · task ${record.taskId} @ ${record.taskGeneration ?? 'unavailable (assignment expired)'}` : ''}`,
+        runs.length > 1 ? `session: ${runs.length} runs · turns ${totals.turns ?? 0} · tools ${totals.toolUses ?? 0} · ${((totals.elapsedMs ?? 0) / 1000).toFixed(1)}s` : undefined,
         record.activity ? `activity: ${record.activity}` : undefined, record.error,
         run?.question ? questionText(run) : undefined,
         ...!active(record.state) && record.result ? ['result (untrusted data):', ...resultBody(record)] : []];
       let created: JobSummary[] = [], jobsUnavailable: string | undefined;
       if (params.detail) {
         lines.push(`sources: model ${record.modelSource} · thinking ${record.thinkingSource}`, usageText(record),
+          runs.length > 1 ? usageText(totals, 'session usage: ') : undefined,
           record.contextUsage ? `context: ${record.contextUsage.tokens ?? 'unknown'}/${record.contextUsage.contextWindow} tokens${record.contextUsage.percent === null ? '' : ` · ${record.contextUsage.percent.toFixed(1)}%`}` : undefined,
           record.lastUpdateAt ? `lastUpdateAt: ${record.lastUpdateAt}` : undefined);
         // Explicit runId scopes ownership to that execution; an agent-level detail
         // must also reveal jobs left by earlier executions of this same agent.
-        const roots = params.runId ? [record.runId] : agents.manager.records().filter(item => item.id === record.id).map(item => item.runId);
+        const roots = runs.map(item => item.runId);
         try { created = (await jobs.createdBy(roots)).filter(jobActive); }
         catch (error) { if (!(error instanceof ToolError) || error.code !== 'RUNTIME_UNAVAILABLE') throw error; jobsUnavailable = error.message; }
         lines.push(jobsUnavailable ? `jobs unavailable: ${jobsUnavailable}` : `jobs: ${created.length} active`,
           ...created.map(job => `${job.id} ${job.state} · cleanup ${job.cleanup.state}${job.cleanup.error ? ` · ${job.cleanup.error}` : ''}`));
       }
-      return text(lines, { agent: agentSummary(record), jobs: created, jobsUnavailable, question: run?.question?.params,
+      return text(lines, { agent: agentSummary(record), totals: params.runId ? undefined : totals, jobs: created, jobsUnavailable, question: run?.question?.params,
         waitingFor: run?.question ? 'parent' : undefined });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_read', ...readRenderers, label: 'Read agent',
@@ -148,12 +153,12 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
         page.endOfStream ? undefined : `more: agent_read(${JSON.stringify({ id: record.id, runId: record.runId, stream, ...readContinuation(params, page.nextOffset) })})`], { ...page, stream, agent: agentSummary(record) });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_send', ...sendRenderers, label: 'Send to agent',
-    description: 'Send to a direct child: answer, steer, queue a message, or resume a finished session. Answer with text or an exact option ID/title. For multiple selections use a JSON array of IDs/titles; for a batch use a JSON array with one answer per question.',
-    parameters: Type.Object({ id, message: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+    description: 'Send to a direct child: answer, steer, queue a message, or resume a finished session. Only on resume, model and thinking set per-agent overrides. Answer with text or an exact option ID/title. For multiple selections use a JSON array of IDs/titles; for a batch use a JSON array with one answer per question.',
+    parameters: Type.Object({ id, message: Type.String({ minLength: 1 }), model: startFields.model, thinking: startFields.thinking }, { additionalProperties: false }),
     async execute(_id, params, signal, _update, ctx) {
       const scope = agents.scope(ctx);
       await agents.manager.lookup(params.id, scope, config(), undefined, signal);
-      const result = await agents.admitSend(params.id).send(params.id, params.message, scope, config());
+      const result = await agents.admitSend(params.id).send(params.id, params.message, scope, config(), params);
       return text([summaryLine(agents.manager.view(result.run)), `action: ${result.action}`], { agent: agentSummary(agents.manager.view(result.run)), action: result.action });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_stop', ...stopRenderers, label: 'Stop agent',

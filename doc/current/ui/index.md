@@ -304,7 +304,7 @@ ActionBar（`actions.ts`）由 DetailsView、BrowserView 与 TerminalView 共用
 DetailsView 的 `bottom` 回调提供 1–2 行底部信息，DetailsView 按实际行数分配高度，多余的行归还正文；不调用 `setFooter`，不替换原生或第三方 footer。Subagent 会话使用 `title:false` 与 `viewer/agent-information.ts` 生成的信息：
 
 - 第一部分：`名称 · 状态 · 运行时间 · ↑输入 ↓输出`，只读时追加 ` · read only`。宽度不足时先去掉 token 与只读标记，再只留状态。
-- 第二部分：`模型 · thinking <级别> · N tools · 位置 · following|paused`，有新输出时追加新输出提示。宽度不足时先去掉工具次数，再截断模型名。
+- 第二部分：`模型 · thinking <级别> · N tools · 位置 · following|paused`，有新输出时追加新输出提示。宽度不足时先去掉工具次数，再截断模型名。最新结束记录有单独模型设置时显示 `next:`；空间不足以同时显示两组设置时优先显示下次设置。计数见 [子代理累计统计](../agents/progress.md#agent_get-与执行历史)。
 - 两部分放得下时合并为一行。完整 ID、权限、来源和错误在 `d` 详情中。
 - 多行 Editor 打开时，编辑区与底部栏优先计入高度，正文让出剩余行。
 

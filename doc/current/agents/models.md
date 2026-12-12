@@ -5,7 +5,7 @@
 | 入口 | 作用对象 | 生效时间 |
 | --- | --- | --- |
 | `/subagents types` 或 `/subagents` 的 Types 页，Enter 或 `c` | 类型默认值 | 之后新建的执行 |
-| Runs 页或 Transcript 的 `c Model / thinking` | 所选 run 的 individual 覆盖 | 该 agent 的下一次请求 |
+| Runs 页或 Transcript 的 `c Model / thinking` | 最新可写 run 的 individual 覆盖 | 该 agent 的下一次请求 |
 
 Read only 记录没有 `c`。每次修改先选模型，再选 thinking；任一步按 Esc 都取消整次修改。
 
@@ -17,18 +17,19 @@ Read only 记录没有 `c`。每次修改先选模型，再选 thinking；任一
 | --- | --- | --- | --- |
 | 1 | parameter | 本次调用的 model | 本次调用的 thinking |
 | 2 | individual | 该 agent 的 individual.model | individual.thinking |
-| 3 | type | `agents.types.<类型>.model` | `agents.types.<类型>.thinking` |
-| 4 | frontmatter | 类型文件的 model | 类型文件的 thinking |
-| 5 | default | `agents.defaultModel` | — |
-| 6 | inherited | 父会话当前模型 | 父会话当前 thinking，没有时为 off |
+| 3 | parameter | 首次启动时显式指定的 model | 首次启动时显式指定的 thinking |
+| 4 | type | `agents.types.<类型>.model` | `agents.types.<类型>.thinking` |
+| 5 | frontmatter | 类型文件的 model | 类型文件的 thinking |
+| 6 | default | `agents.defaultModel` | — |
+| 7 | inherited | 父会话当前模型 | 父会话当前 thinking，没有时为 off |
 
-- individual 是启动后编辑的，可以覆盖当时的调用参数。普通 `agent_send`、`@handle` 和查看器消息恢复已结束的 agent 时，`AgentManager.send` 只传新 prompt 和 background，不传启动时的 model 或 thinking。两个字段分别从上表的 individual 开始解析。自动恢复与 workflow 续接的规则见[生效时机](#生效时机)。
+- 普通 `agent_send`、`@handle` 和查看器恢复使用同一顺序。`launch` 保存首次显式选择的精确模型身份和 SDK 调整前的 thinking。`agent_send` 仅在恢复时接受 model、thinking，指定的字段写入新 run 的 individual，未指定的沿用原覆盖。自动恢复与 workflow 续接的规则见[生效时机](#生效时机)。
 - 调用参数和 frontmatter 可以写模糊名。先精确匹配 `provider/modelId`，或在不带 `/` 时匹配 model ID；没有精确匹配时才在 model ID 和显示名中做不区分大小写的子串匹配，且结果必须唯一。配置和界面写入的值只按精确身份匹配。
 - 带 provider 前缀的名称只匹配该 provider，不会换成其他 provider 的同名模型。
 - 显式模型不可用或匹配不唯一时报 MODEL_UNAVAILABLE，错误中给出来源字段，例如 `agents.types.Explore.model`。新执行和普通恢复在建立 run 和发送请求前就报错。修正方法：在类型或 individual 配置中选可用模型，或取消覆盖。
 - 来源为 inherited 且父会话没有模型时，同样报 MODEL_UNAVAILABLE。
 
-`agent_get` 的 `detail:true` 正文显示实际模型、thinking 和来源标记。Runs 详情和 Transcript 底栏显示所选 run 的实际模型与 thinking，不显示待生效的 individual。
+`agent_get` 的 `detail:true` 正文显示实际模型、thinking 和来源标记。Runs 详情显示实际模型与 thinking；已结束的记录有 individual 设置时另列 `Next request`，`default` 表示对应字段恢复时按默认规则解析。最新 Transcript 底栏也提示下次设置，空间不足时优先显示下次设置。
 
 ## 模型选择器
 
@@ -115,9 +116,9 @@ Read only 记录没有 `c`。每次修改先选模型，再选 thinking；任一
 - 活动执行：通过 child 的 `setModel(..., {persist:false})` 和 `setThinkingLevel(..., {persist:false})` 修改，从下一次请求生效，当前请求不中断。不修改主会话、其他 agent 或 Pi 的全局默认。尚未建立 child 会话的执行在第一次请求前应用；thinking 由 Pi 按实际模型能力收紧。
 - 取消 individual 覆盖时，活动执行回到启动时的调用参数和启动时的配置，启动后的类型修改不会进入该执行。
 - 已结束记录保留该次运行的实际模型与 thinking，编辑只改变之后恢复时使用的覆盖。
-- 查看器把所选 runId 带到写入为止。选择期间 agent 恢复成新 run 时，修改仍然写入打开时的 run。
+- 选择器优先定位到 individual、启动参数或实际值。未改变的预选值不额外固定为覆盖。选择期间若 agent 恢复成新 run，提交时报错并提示重新选择，避免写入错误的 run。
 - 查看器打开选择器前关闭当前 custom UI，返回后保留原生 transcript 的滚动、搜索和展开状态。所选 run 的 retain 引用保持到退出阅读，覆盖详情、输入和模型选择的整个往返。
-- 当前 owner 和分支可见的结束记录可以编辑 individual。workspace 发现的其他 owner 的记录、或当前分支之外的已结算记录只能阅读。历史合并不会让较早保存的记录覆盖本地编辑，见 [持久历史](history.md)。
+- 当前 owner 和分支可见的最新结束记录可以编辑 individual。workspace 发现的其他 owner 的记录、或当前分支之外的已结算记录只能阅读。历史合并不会让较早保存的记录覆盖本地编辑，见 [持久历史](history.md)。
 
 ## 模型运行时桥接
 

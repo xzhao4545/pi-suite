@@ -59,20 +59,21 @@ MCP 工具使用 Pi 规范化后的名称 `mcp__<server>__<tool>`，例如 `mcp_
 
 模型和 thinking 等级分别取以下第一个有值的来源：
 
-1. `agent_start` 参数。
-2. 针对这一个 agent 的覆盖，在 `/subagents` 中用 `c` 设置。
-3. `pi-suite.json` 中的 `agents.types.<类型>`。
-4. 类型的 frontmatter。
-5. `agents.defaultModel`（仅模型）。
-6. 父会话当前的值。
+1. 本次 `agent_start` 或恢复时的 `agent_send` 参数。
+2. 在 `/subagents` 中用 `c` 设置或上次用 `agent_send` 指定的单个 agent 覆盖。
+3. 首次启动时明确指定的 `agent_start` 参数。
+4. `pi-suite.json` 中的 `agents.types.<类型>`。
+5. 类型的 frontmatter。
+6. `agents.defaultModel`（仅模型）。
+7. 父会话当前的值。
 
 显式的 `provider/modelId` 没有凭据时返回 `MODEL_UNAVAILABLE` 并指出来源，从不替换为其他 provider 的模型。Pi 会把 thinking 等级降到所选模型支持的范围。
 
 单个 agent 的覆盖从该 agent 的下一次请求生效，不打断当前请求。类型默认值作用于之后新启动的运行。
 
-**手动继续已结束的子代理**：`agent_send`、`@handle` 和查看器消息都会新建一次运行。模型和 thinking 分别从上面的第 2 项开始解析，不沿用首次 `agent_start` 的参数。网络错误自动恢复则沿用失败时的模型和 thinking。
+**手动继续已结束的子代理**：`agent_send`、`@handle` 和查看器消息都会新建一次运行。启动时明确指定的模型和 thinking 会保留；没有指定的字段按当前默认配置解析。网络错误自动恢复沿用失败时的模型和 thinking。
 
-要指定下次使用的模型，请在 `/subagents` 的 Runs 列表选中该子代理的最新可写记录，按 `c`，分别确认模型和 thinking，再按 `m` 发送消息。任一步按 Esc 都会取消整次设置。已结束的记录仍显示当时实际使用的模型。
+要指定下次使用的模型，请在 `/subagents` 的 Runs 列表选中该子代理的最新可写记录，按 `c`，分别确认模型和 thinking，再按 `m` 发送消息。任一步按 Esc 都会取消整次设置。已结束的记录保留实际使用的模型，`Next request` 显示下次设置。选择 **No override** 清除对应字段的覆盖，回到首次显式选择或默认配置。
 
 ## 配置覆盖
 

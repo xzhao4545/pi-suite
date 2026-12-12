@@ -7,6 +7,7 @@ import { childResources } from './resources/loader.ts';
 import { resourcePath } from './resources/paths.ts';
 import { installExtensionToolScope } from './resources/scope.ts';
 import { createStructuredCapture, createStructuredOutputTool, structuredRetryPrompt } from './output/tool.ts';
+import { ToolError } from '../runtime/errors.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import { createChildSession } from './session.ts';
 import { parentModelRuntime } from './models.ts';
@@ -23,6 +24,15 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
   const manager = run.sessionManager ?? (record.sessionFile ? SessionManager.open(record.sessionFile, dirname(record.sessionFile))
     : record.persisted ? createChildSession(record.cwd, parent.ctx.sessionManager.getSessionFile(),
       run.type.sessionDir === undefined ? undefined : resourcePath(run.type.sessionDir, record.cwd)) : SessionManager.inMemory(record.cwd));
+  // SDK open() creates an empty tree for a missing file. Never send a continuation
+  // without its conversation, even when the path still matches the saved record.
+  if (record.sessionFile) {
+    const branch = manager.getBranch();
+    if (run.resumeLeafId && !branch.some(entry => entry.id === run.resumeLeafId)
+      || !branch.some(entry => entry.type === 'message' && entry.message.role === 'user')) {
+      throw new ToolError('AGENT_HISTORY', `Missing conversation in ${record.sessionFile}. Restore the child session or start a new agent.`, record.id);
+    }
+  }
   if (record.persisted && run.type.sessionDir !== undefined) {
     try {
       const { rememberChildRoot } = await import('../runtime/cleanup/locations.ts');
@@ -58,6 +68,7 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
   };
   run.liveResults = new Map();
   const before = session.getSessionStats();
+  record.contextUsage = before.contextUsage;
   const updateUsage = () => {
     const usage = session.getSessionStats(); record.usage = { tokens: Object.fromEntries(Object.entries(usage.tokens)
       .map(([key, value]) => [key, value - before.tokens[key as keyof typeof before.tokens]])) as typeof usage.tokens, cost: usage.cost - before.cost };

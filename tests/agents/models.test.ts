@@ -25,7 +25,7 @@ import { chooseBrowserAction } from '../support/browser.ts';
 async function setup() {
   const root = agentDir(), other = fauxProvider({ provider: 'suite-model-test', models: [{ id: 'reasoning', name: 'Deep analysis', reasoning: true }, { id: 'plain', reasoning: false }] });
   let ctx!: ExtensionContext, authenticated = true;
-  const h = await host({ root, persisted: true, tools: ['agent_start'], extend: pi => {
+  const h = await host({ root, persisted: true, tools: ['agent_start', 'agent_send', 'agent_get'], extend: pi => {
     pi.registerProvider({ ...other.provider, auth: { apiKey: { name: 'Offline auth', resolve: async ({ credential }) => authenticated ? { auth: { apiKey: credential?.key } } : undefined } } });
     pi.on('session_start', (_event, context) => { ctx = context; });
   } });
@@ -309,6 +309,77 @@ test('individual model switches start at the next SDK request, restore launch ch
     assert.equal((await resumed.run.done.promise).state, 'completed'); assert.equal(resumed.run.record.modelSource, 'individual');
     assert.equal(h.session.model?.id, 'offline'); assert.equal(h.services.settingsManager.getDefaultModel(), undefined);
   } finally { gate.resolve(); await h.cleanup(); }
+});
+
+test('failed child resumes after collection with exact settings, tool history and separate run and session statistics', {timeout: 15000}, async () => {
+  const h = await setup();
+  try {
+    writeFileSync(join(h.root, 'input.txt'), 'PREVIOUS_TOOL_RESULT');
+    const explicit = 'suite-model-test/reasoning', plain = 'suite-model-test/plain';
+    h.config.agents.types.Explore = {model: plain, thinking: 'off'};
+    const seen: string[] = [];
+    const resume: FauxResponseFactory = (context, options, _state, model) => {
+      seen.push(`${model.id}/${options?.reasoning ?? 'off'}`);
+      assert.match(JSON.stringify(context.messages), /ORIGINAL_TASK.*PREVIOUS_TOOL_RESULT/);
+      return fauxAssistantMessage('continued');
+    };
+    h.other.setResponses([fauxAssistantMessage(fauxToolCall('read', {path: 'input.txt'})),
+      fauxAssistantMessage('partial', {stopReason: 'error', errorMessage: 'PROVIDER_REFUSED'}), resume, resume, resume, resume]);
+    const first = await (await h.manager.start({type: 'Explore', model: 'Deep analysis', thinking: 'high', background: false,
+      prompt: 'ORIGINAL_TASK'}, {ctx: h.ctx}, h.config)).done.promise;
+    assert.equal(first.state, 'failed'); assert.equal(first.toolUses, 1);
+    const {id} = first;
+    h.manager.sweep(Date.now() + 610_000);
+    h.manager.restore(recordsIn(SessionManager.open(first.sessionFile!).getEntries()));
+    assert.deepEqual(h.manager.get(id).record.launch, {model: explicit, thinking: 'high'});
+    const send = async () => (await h.manager.send(id, 'continue', {ctx: h.ctx}, h.config)).run.done.promise;
+    const resumed = await h.manager.send(id, 'continue', {ctx: h.ctx}, h.config);
+    assert.deepEqual(resumed.run.record.contextUsage, first.contextUsage);
+    const second = await resumed.run.done.promise;
+    assert.equal(second.state, 'completed', second.error); assert.equal(second.toolUses, 0);
+    assert.equal(second.sessionFile, first.sessionFile); assert.notEqual(second.runId, first.runId);
+    const invoke = (name: string, fields: object) => h.session.getToolDefinition(name)!.execute('test', {id, ...fields}, undefined, undefined, h.ctx as never);
+    const progress = await invoke('agent_get', {detail: true});
+    const {totals} = progress.details as {totals: typeof first};
+    assert.equal(totals.toolUses, 1); assert.equal(totals.usage!.tokens.total, first.usage!.tokens.total + second.usage!.tokens.total);
+    assert.equal(totals.elapsedMs, first.elapsedMs! + second.elapsedMs!);
+    assert.match(JSON.stringify(progress.content), /session usage:/);
+    await invoke('agent_send', {message: 'switch', model: plain});
+    assert.equal((await h.manager.get(id).run!.done.promise).model, plain);
+    assert.equal((await send()).modelSource, 'individual');
+    await updateAgentModel(h.manager, h.ctx, id, {});
+    assert.equal((await send()).thinking, 'high');
+    assert.deepEqual(seen, ['reasoning/high', 'plain/off', 'plain/off', 'reasoning/high']);
+    rmSync(first.sessionFile!);
+    const missing = await send();
+    assert.equal(missing.state, 'failed'); assert.match(missing.error!, /AGENT_HISTORY/);
+    assert.equal(existsSync(first.sessionFile!), false);
+    await h.loseAuth();
+    await assert.rejects(send(), /MODEL_UNAVAILABLE.*launch model/);
+  } finally { await h.cleanup(); }
+});
+
+test('Runs picker previews a saved override and applies it to a memory-only continuation', {timeout: 15000}, async () => {
+  const h = await setup();
+  try {
+    h.config.agents.persistSessions = false;
+    h.faux.setResponses([fauxAssistantMessage('partial', {stopReason: 'error', errorMessage: 'PROVIDER_REFUSED'})]);
+    const first = await (await h.manager.start({prompt: 'MEMORY_TASK', background: false}, {ctx: h.ctx}, h.config)).done.promise;
+    assert.equal(first.sessionFile, undefined);
+    const seen: string[] = [], chosen = 'suite-model-test/reasoning';
+    const ctx = picker(h.ctx, [first.name, 'Model / thinking', chosen, 'high', undefined], seen);
+    await h.session.extensionRunner.getCommand('subagents')!.handler('finished', ctx as ExtensionCommandContext);
+    assert.match(seen.at(-1)!, /Next request:.*suite-model-test\/reasoning/);
+    assert.equal(h.manager.get(first.id).record.model, first.model);
+    h.other.setResponses([(context, options) => {
+      assert.match(JSON.stringify(context.messages), /MEMORY_TASK/); assert.equal(options?.reasoning, 'high');
+      return fauxAssistantMessage('continued');
+    }]);
+    const {run} = await h.manager.send(first.id, 'continue', {ctx: h.ctx}, h.config);
+    await assert.rejects(h.manager.send(first.id, 'steer', {ctx: h.ctx}, h.config, {thinking: 'low'}), /only for resuming/);
+    const done = await run.done.promise;
+    assert.equal(done.state, 'completed', done.error); assert.equal(done.model, chosen);
+  } finally { await h.cleanup(); }
 });
 
 test('transcript model editing closes its UI first and preserves the native reader when selection is cancelled', { timeout: 15000 }, async () => {

@@ -19,6 +19,10 @@ activity：
 - 工具执行时为 `tool <名称> <紧凑 JSON 参数>`，参数超过 180 字符时截断。并发工具按调用 ID（`toolCallId`）分别记录，用 ` · ` 连接；一个调用结束不影响其他调用。
 - run 退出时清空。
 
+`agent_get` 不传 `runId` 时，结构化结果的 `totals` 统计该 agent 已加载的 run 数、轮数、工具次数、执行耗时、tokens 和 cost；`agent` 保持本次 run 口径。多次执行时正文另列 `session`，`detail:true` 附 `session usage`。指定 `runId` 只返回该次执行。
+
+Dock、Runs 代表行和跟随最新执行的 Transcript 按可见历史汇总。`agentTotals` 对各 run 的差值求和，用实时快照替换当前 run，累计值不回写记录。历史 run、结果通知和 maxTurns 仍按单次执行。上下文为当前 SDK 快照，不参与求和。
+
 `usage` 取 child 会话 `getSessionStats()`（会话统计）相对本次 run 开始时的差值，含 input、output、cacheRead、cacheWrite、total token 和美元 cost。工具开始、回合结束、写入用量或带用量的压缩记录时更新；结算保存最终差值。耗时规则见 [执行与记录](runtime.md#id-与记录)。
 
 ## 所属活动 jobs

@@ -21,7 +21,7 @@
 | parentAgentId、parentRunId、ancestors | 嵌套 child 的直接父级与全部祖先 run ID |
 | background | 是否后台执行 |
 | createdAt、startedAt、endedAt、elapsedMs | elapsedMs 从实际开始计到清理结束、关闭会话之前，使用单调时钟，包含工具执行和等待父级回答，不含排队时间 |
-| model、modelSource、thinking、thinkingSource、individual | 实际模型与来源；individual 是单个 agent 的覆盖，见 [模型配置](models.md) |
+| model、modelSource、thinking、thinkingSource、launch、individual | 实际模型与来源；launch 为首次启动显式选择，individual 是单个 agent 的覆盖，见 [模型配置](models.md) |
 | usage、contextUsage | usage 是本次 run 的用量差值，规则见 [进度](progress.md#agent_get-与执行历史)；contextUsage 见下 |
 | turns、toolUses、activity、lastUpdateAt | toolUses 统计本次 run 开始执行的工具调用，包含失败的调用 |
 | sessionFile、endLeafId、persisted | 会话文件、结算时的叶子 entry、是否持久 |
@@ -29,7 +29,7 @@
 | taskId、taskGeneration | 分配的父级子任务及其代次 |
 | scheduleId、workflowId、structuredJson | 调度来源、所属 workflow、结构化结果 |
 
-`contextUsage` 为 `{tokens, contextWindow, percent}`，来自 SDK 的 `getContextUsage`。tokens 和 percent 为 null 表示未知（例如压缩后尚无新的用量）。runner 在工具开始、回合结束、用量与压缩 entry 写入时更新它；切换模型和关闭会话时保存最后一次快照。恢复产生的新 run 重新统计；历史记录没有快照时显示为不可用。
+`contextUsage` 为 `{tokens, contextWindow, percent}`，来自 SDK 的 `getContextUsage`。tokens 和 percent 为 null 表示未知（例如压缩后尚无新的用量）。runner 在工具开始、回合结束、用量与压缩 entry 写入时更新它；切换模型和关闭会话时保存最后一次快照。同模型恢复在排队时沿用上次上下文快照；SDK 会话就绪后、首次请求前按实际窗口刷新。上下文不跨 run 累加，没有快照时显示为不可用。
 
 父会话只在记录的 state、background、sessionFile、endedAt、model、thinking 或 individual 变化时追加 entry；token 和计时变化不写入。child 会话关闭时在自己的会话文件中追加最终记录。
 
@@ -105,7 +105,7 @@ agent_start 在分配 run 之前捕获父级的 cwd、模型、模型目录、th
 | workflow child | 沿用启动时的配置快照；续接（resume）沿用原类型、模型、thinking、schema 和工具 |
 | 嵌套 child | 父 child 调用 agent_start 时从 configCwd 读取当前类型、模型和启用配置；父 child 自身已加载的工具与资源不变 |
 
-普通 agent_send 恢复按 [模型配置](models.md#解析与来源) 重新解析模型。
+普通 agent_send 恢复按 [模型配置](models.md#解析与来源) 解析模型。父级对话文本只在首次创建时注入；恢复依赖 child 自身的会话历史。打开持久会话后，当前分支须含用户消息和已记录的上次结束叶子（如有），否则 run 以 AGENT_HISTORY 失败，不向模型发送缺失历史的继续消息。
 
 ## 进程注册与 reload
 

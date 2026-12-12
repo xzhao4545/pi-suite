@@ -10,7 +10,7 @@ import { sanitizeText } from '../../runtime/text.ts';
 import { ViewerNavigation } from '../../ui/viewer/navigation.ts';
 import type { SubagentsDeps } from '../commands.ts';
 import { active, recordWorkspace, type AgentRecord } from '../types.ts';
-import { compareRunRecency, groupAgentRuns } from '../run-groups.ts';
+import { agentTotals, compareRunRecency, groupAgentRuns } from '../run-groups.ts';
 import { retrySuffix } from '../retry.ts';
 import { agentDetails } from '../viewer-info.ts';
 import { agentControls, agentMessage, performAgentAction, showAgent } from '../viewer.ts';
@@ -83,8 +83,9 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
         },
         ticking: () => ticking,
         layout: { truncatePrimary: ({item, maxWidth, theme}) => {
-          const [record] = displayed.get(item.value)!;
-          const { full, compact } = suffix(liveView(record));
+          const runs = displayed.get(item.value)!, [record] = runs;
+          const current = liveView(record);
+          const { full, compact } = suffix(runs.length > 1 ? { ...current, elapsedMs: agentTotals(current, runs).elapsedMs } : current);
           return executionRow(sanitizeText(name(record)).replace(/[\r\n\t]/g, ' '), full, compact, maxWidth, theme);
         } },
         items: () => {
@@ -104,8 +105,8 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
             const [record] = runs;
             if (active(record.state)) liveRows.add(record.runId);
             return { value, label: name(record),
-              search: `${record.id} ${runs.map(run => run.runId).join(' ')} ${record.name} ${record.type} ${record.state} ${record.model} ${record.prompt}`,
-              details: () => agentDetails(liveView(record), undefined, readonly(record)) };
+              search: `${record.id} ${runs.map(run => run.runId).join(' ')} ${record.name} ${record.type} ${record.state} ${record.model} ${record.prompt} ${runs.length > 1 ? runs.at(-1)!.prompt : ''}`,
+              details: () => agentDetails(liveView(record), undefined, readonly(record), runs) };
           });
           ticking = liveRows.size > 0;
           return items;
@@ -116,11 +117,11 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
           const run = (value: string) => () => { action = value; done(item.value); };
           const target = () => record.runId;
           return [
+            { key: 'c', label: 'Model / thinking', available: controls.canEditModel, run: run('model') },
             { key: 'm', label: 'Message', available: controls.canMessage,
               input: () => agentMessage(ctx, agents, record.id, record.runId, readOnly, config) },
             { key: 'r', label: 'Runs', available: () => runs.length > 1, run: run('runs') },
             ...jobs ? [{ key: 'j' as const, label: 'Jobs', run: run('jobs') }] : [],
-            { key: 'c', label: 'Model / thinking', available: () => !readOnly, run: run('model') },
             { key: 'b', label: 'Background', available: () => !readOnly && agents.manager.canSendToBackground(record.id, record.runId), run: run('background') },
             { label: record.state === 'queued' ? 'Cancel queued' : 'Stop subtree', key: 'x', confirm: true, target, available: controls.canStop, run: controls.stop },
             { label: 'Cleanup jobs', key: 'x', confirm: true, target,
@@ -134,7 +135,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
       try {
         if (action === 'transcript' && record.state === 'queued') action = 'details';
         if (action === 'transcript') await showAgent(ctx, agents, dock, record.id, record.runId, config, readonly(record), jobs, exit);
-        else if (action === 'details') await showDetails(ctx, dock, record.name, agentDetails(record), 'text', exit);
+        else if (action === 'details') await showDetails(ctx, dock, record.name, agentDetails(record, undefined, readonly(record), displayed.get(selected)), 'text', exit);
         else if (action === 'runs') await openList(browseState(), record.id);
         else await performAgentAction(action, ctx, agents, record.id, record.runId, readonly(record), config, jobs, exit);
       } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }

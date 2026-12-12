@@ -8,7 +8,7 @@ import { requireGeneration } from '../tasks/types.ts';
 import { ToolError } from '../runtime/errors.ts';
 import { branchIds } from '../runtime/branch.ts';
 import { resolveType } from './catalog.ts';
-import { parentModelRuntime, resolveSettings } from './models.ts';
+import { launchSettings, parentModelRuntime, resolveSettings } from './models.ts';
 import { hydrate, transcript } from './records.ts';
 import { compareRunRecency } from './run-groups.ts';
 import { ModelRequestError, retryable } from './retry.ts';
@@ -183,7 +183,7 @@ export class AgentManager {
     parentModelRuntime(scope.ctx);
     const settings = continuation ? { model: continuation.model, modelSource: continuation.record.modelSource,
       thinking: continuation.record.thinking, thinkingSource: continuation.record.thinkingSource }
-      : resolveSettings(scope.ctx, type, request, config, previous?.individual);
+      : resolveSettings(scope.ctx, type, request, config, previous?.individual, previous && launchSettings(previous));
     const taskStore = scope.taskStore, taskId = previous?.taskId ?? request.taskId;
     // A resumed run keeps its original task generation, even when the numeric ID was reused.
     const taskGeneration = previous?.taskId ? previous.taskGeneration : request.taskGeneration;
@@ -245,10 +245,18 @@ export class AgentManager {
       thinking: settings.thinking, thinkingSource: settings.thinkingSource,
       persisted: previous?.persisted ?? type.persistSession ?? (!scope.run && config.agents.persistSessions), sessionFile: previous?.sessionFile,
       taskId, taskGeneration, individual: previous?.individual, toolUses: 0, turns: 0 };
+    // Store the exact selected identity, not the caller's potentially fuzzy model name.
+    record.launch = previous ? launchSettings(previous) : { model: request.model !== undefined ? record.model : undefined, thinking: request.thinking };
+    if (previous && !continuation && (request.model !== undefined || request.thinking !== undefined)) {
+      record.individual = { model: request.model !== undefined ? record.model : previous.individual?.model,
+        thinking: request.thinking ?? previous.individual?.thinking };
+    }
+    if (previous?.model === record.model) record.contextUsage = previous.contextUsage;
     const run: Execution = { record, type, model: settings.model, parent: scope, controller: new AbortController(),
       done: Promise.withResolvers(), pendingMessages: [], consumed: false, notifyResult: options.detached, maxTurns: type.maxTurns ?? request.maxTurns, request, config,
       isolated: type.isolated ?? request.isolated, bypassQueue: options.bypassQueue, configCwd, configTrusted, options,
-      inheritedContext: !continuation && !options.scheduleId && (type.inheritContext ?? request.inheritContext) ? buildParentContext(scope.ctx) : undefined };
+      resumeLeafId: previous?.endLeafId ?? undefined,
+      inheritedContext: !previous && !options.scheduleId && (type.inheritContext ?? request.inheritContext) ? buildParentContext(scope.ctx) : undefined };
     // Preserve a non-persisted transcript for same-process resume using the SDK's session tree.
     if (previous && !previous.sessionFile) {
       const prior = continuation ?? this.runs.get(previous.runId);
@@ -398,8 +406,11 @@ export class AgentManager {
       this.changed(); this.drain();
     }
   }
-  async send(id: string, message: string, scope: ParentScope, config: SuiteConfig) {
+  async send(id: string, message: string, scope: ParentScope, config: SuiteConfig, settings: Pick<StartAgent, 'model' | 'thinking'> = {}) {
     const { record, run } = this.get(id);
+    if (active(record.state) && (settings.model !== undefined || settings.thinking !== undefined)) {
+      throw new ToolError('INVALID_ARGS', 'model and thinking are only for resuming a finished agent. Omit them to answer or steer.', id);
+    }
     if (run?.question && this.questionVisible(record, scope)) {
       answerParent(run, message); run.autoResumes = undefined;
       return { action: 'answered' as const, run };
@@ -412,7 +423,7 @@ export class AgentManager {
       if (!run.session || !run.session.isStreaming) { run.pendingMessages.push(message); this.event('steered', run, { message }); return { action: 'queued' as const, run }; }
       await run.session.steer(message); this.event('steered', run, { message }); return { action: 'steered' as const, run };
     }
-    const next = await this.start({ prompt: message, background: record.background }, scope, config, record);
+    const next = await this.start({ prompt: message, background: record.background, model: settings.model, thinking: settings.thinking }, scope, config, record);
     return { action: 'resumed' as const, run: next };
   }
   stop(id: string, runId?: string): Promise<StopOutcome> {

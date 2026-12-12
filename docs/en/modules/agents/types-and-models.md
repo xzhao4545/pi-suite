@@ -59,20 +59,21 @@ MCP tools use Pi's normalized names `mcp__<server>__<tool>`, for example `mcp__c
 
 The model and the thinking level are each taken from the first source that has a value:
 
-1. The `agent_start` parameter.
-2. An override for this one agent, set with `c` in `/subagents`.
-3. `agents.types.<type>` in `pi-suite.json`.
-4. The type's frontmatter.
-5. `agents.defaultModel` (model only).
-6. The parent session's current value.
+1. The current `agent_start` or resume-time `agent_send` parameter.
+2. A per-agent override set with `c` in `/subagents` or by a previous `agent_send`.
+3. An explicit parameter from the original `agent_start`.
+4. `agents.types.<type>` in `pi-suite.json`.
+5. The type's frontmatter.
+6. `agents.defaultModel` (model only).
+7. The parent session's current value.
 
 An explicit `provider/modelId` that has no credentials fails with `MODEL_UNAVAILABLE` and names the source; it is never replaced with another provider's model. Pi lowers the thinking level to what the chosen model supports.
 
 A per-agent override applies from that agent's next request, without interrupting the current one. Type defaults apply to runs started afterwards.
 
-**Manually resuming a finished agent** with `agent_send`, `@handle`, or a viewer message starts a new run. Model and thinking resolve separately starting at step 2 above, without the original `agent_start` parameters. Automatic recovery from network errors keeps the failed run's model and thinking.
+**Manually resuming a finished agent** with `agent_send`, `@handle`, or a viewer message starts a new run. Explicit launch choices are retained; unspecified fields use current defaults. Automatic recovery from network errors keeps the failed run's model and thinking.
 
-To choose the next model, select the agent's latest writable run in the `/subagents` Runs list. Press `c`, confirm both the model and thinking level, then press `m` to send a message. Esc at either selection cancels the entire edit. The finished run still shows the model it actually used.
+To choose the next model, select the agent's latest writable run in the `/subagents` Runs list. Press `c`, confirm both the model and thinking level, then press `m` to send a message. Esc at either selection cancels the entire edit. The finished run keeps its actual model and shows the next settings under `Next request`. **No override** clears that field's override, restoring the explicit launch choice or defaults.
 
 ## Configuration overrides
 
