@@ -1,6 +1,7 @@
 import type { MessageRenderer } from '@earendil-works/pi-coding-agent';
 import { Box, Container, Text } from '@earendil-works/pi-tui';
-import { stateLine, toolLine, type ToolLine } from '../ui/tool-render.ts';
+import { bodyLine, stateLine, toolLine, type ToolLine } from '../ui/tool-render.ts';
+import { questionLines } from '../ask/exchange.ts';
 import type { NotificationDetails } from './notifications.ts';
 import { sanitizeText } from './text.ts';
 
@@ -23,6 +24,12 @@ export const notificationRenderer: MessageRenderer<NotificationDetails> = (messa
   for (const { block, view } of visible) {
     if (!view) {
       if (block.type === 'text') body.addChild(new Text(sanitizeText(block.text), 0, 0));
+      continue;
+    }
+    if (view.question) {
+      for (const row of questionLines(view.question, expanded)) {
+        body.addChild(expanded ? bodyLine(theme, row) : { render: width => [toolLine(theme, row, width)], invalidate() {} });
+      }
       continue;
     }
     const line: ToolLine = { icon: '', title: view.title, meta: [

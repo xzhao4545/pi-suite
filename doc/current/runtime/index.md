@@ -207,7 +207,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 一次投递是一条 customType 为 `pi-suite:notification` 的 custom_message：
 
-- content 是文本块列表；`details` 为 `{ notificationVersion: 1, segments }`，segments 与文本块一一对应，每项记录 requestId、source 和可选的显示视图 `view`（`{title, state?, meta?, body?}`），不重复保存给模型的正文。随用户消息送达的批次使用同一格式。
+- content 是文本块列表；`details` 为 `{ notificationVersion: 1, segments }`，segments 与文本块一一对应，每项记录 requestId、source 和可选的显示视图 `view`（`{title, state?, meta?, body?, question?}`），不重复保存给模型的正文。随用户消息送达的批次使用同一格式。
 - 提供 view 的来源：agent 结果（`Agent result`）与提问（`Agent question`）、job 结果（`Job result`）、job 更新（`Job update`）、监控事件（`Job events`）、workflow 结果（`Workflow result`）和 schedule 失败（`Schedule failed`）。
 - source 取值：`event`（真实结果、提问、更新）、`goal-continuation`（Goal 自动续跑）、`reminder`（不唤醒模型的提醒）。
 - 一批中既有真实事件又有 Goal 续跑时，只发送真实事件的正文；Goal 的交付回调仍执行一次。只有 Goal 续跑时消息不显示。
@@ -219,7 +219,8 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 - segments 缺失、版本不符或数量与文本块不一致时交给 Pi 默认渲染；含非文本块（如图片）时同样交给 Pi，不丢弃图片。
 - Goal 续跑段不显示；全部为续跑时显示空容器。
-- 有 view 的段折叠时占一行：标题、按状态着色的 state 和 meta；展开后在该行下显示 body 字面量。没有 view 的段按清理后的原文显示。
+- 提问段的 `view.question` 包含提问者名称和规范化题目；按[父级回答](../agents/operations.md#父级回答)展示，`wait` 的 `results` 和 `others` 用 `questionView` 保存同一内容。
+- 其他有 view 的段折叠时占一行：标题、按状态着色的 state 和 meta；展开后在该行下显示 body 字面量。没有 view 的段按清理后的原文显示。
 
 ### 共享等待
 

@@ -9,6 +9,9 @@ import type { StopOutcome } from '../runtime/tools.ts';
 import type { JobSummary } from '../jobs/types.ts';
 import type { ScheduledAgent } from './schedules/store.ts';
 import type { AskParams } from '../ask/schema.ts';
+import { exchangeLines, questionRows, type Exchange } from '../ask/exchange.ts';
+import { waitQuestions } from '../runtime/wait-render.ts';
+import type { WaitResult } from '../runtime/wait.ts';
 import type { agentTotals } from './run-groups.ts';
 import { usageText, type agentSummary } from './index.ts';
 
@@ -16,6 +19,8 @@ type Summary = ReturnType<typeof agentSummary>;
 type Details = { agent: Summary; backgrounded?: boolean; question?: AskParams };
 type Args = { id: string; runId?: string };
 type StartArgs = { type?: string; name?: string; prompt: string; schedule?: string; background?: boolean };
+const pendingRows = (params: AskParams, expanded: boolean) =>
+  questionRows(params.questions ?? [{ ...params, question: params.question! }], expanded);
 function agentFields(agent: Summary): ToolExpandedRow[] {
   const usage = usageText(agent, '');
   return [
@@ -35,7 +40,7 @@ function scheduleFields({ request, ...schedule }: ScheduledAgent): ToolExpandedR
   return [...Object.entries(schedule), ...Object.entries(request).map(([key, value]) => [`request.${key}`, value] as const)]
     .flatMap(([key, value]) => value === undefined ? [] : [{ label: key.toLowerCase(), value: String(value) }]);
 }
-export const startRenderers = toolRenderers<StartArgs, Details | { schedule: ScheduledAgent }>({
+export const startRenderers = toolRenderers<StartArgs, (Details & { wait?: WaitResult }) | { schedule: ScheduledAgent }>({
   call: args => args.schedule
     ? { icon: '⏲', tone: 'accent', title: 'Agent schedule', summary: args.schedule }
     : { icon: '⟳', tone: 'accent', title: args.name ?? args.type ?? 'general-purpose',
@@ -43,9 +48,10 @@ export const startRenderers = toolRenderers<StartArgs, Details | { schedule: Sch
   collapsed: (data, args) => 'schedule' in data
     ? { icon: '⏲', tone: 'accent', title: data.schedule.id, summary: data.schedule.request.type, meta: data.schedule.nextRun ? [`next ${new Date(data.schedule.nextRun).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`] : [] }
     : { ...stateLine(data.agent.state), title: data.agent.name,
+      preview: data.wait && waitQuestions(data.wait, false, data.agent.id),
       meta: [...args.background === false && data.agent.elapsedMs !== undefined ? [`${(data.agent.elapsedMs / 1000).toFixed(1)}s`]
         : [{ text: data.agent.state, tone: stateLine(data.agent.state).tone! }], ...data.backgrounded ? ['continuing in background'] : []] },
-  expanded: data => 'agent' in data ? [...agentFields(data.agent),
+  expanded: data => 'agent' in data ? [...data.wait ? waitQuestions(data.wait, true, data.agent.id) : [], ...agentFields(data.agent),
     { label: 'promptSummary', value: data.agent.promptSummary },
     ...data.agent.resultSummary !== undefined ? [{ label: 'resultSummary', value: data.agent.resultSummary }] : []]
     : scheduleFields(data.schedule),
@@ -60,15 +66,13 @@ export const listRenderers = toolRenderers<{ agentId?: string; state?: string; s
 });
 export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details & { totals?: ReturnType<typeof agentTotals>; jobs?: JobSummary[]; jobsUnavailable?: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent', summary: agentDisplayName(args.id, args.runId) }),
-  collapsed: data => ({ ...stateLine(data.question ? 'waiting(parent)' : data.agent.state), title: data.agent.name,
-    meta: [{ text: data.question ? 'question pending' : data.agent.state, tone: stateLine(data.question ? 'waiting(parent)' : data.agent.state).tone! }] }),
-  expanded: ({ agent, totals, question, jobs, jobsUnavailable }, args) => [...agentFields(agent),
+  collapsed: ({ agent, question }) => question
+    ? { icon: '?', tone: 'warning', title: `${agent.name} → Parent`, preview: pendingRows(question, false) }
+    : { ...stateLine(agent.state), title: agent.name, meta: [{ text: agent.state, tone: stateLine(agent.state).tone! }] },
+  expanded: ({ agent, totals, question, jobs, jobsUnavailable }, args) => [
+    ...question ? pendingRows(question, true) : [], ...agentFields(agent),
     ...totals && totals.runs > 1 ? [{ label: 'session', value: `turns ${totals.turns ?? 0} · tools ${totals.toolUses ?? 0} · ${((totals.elapsedMs ?? 0) / 1000).toFixed(1)}s` },
       ...totals.usage ? [{ label: 'session usage', value: usageText(totals, '')! }] : []] : [],
-    ...question ? (question.questions ?? [question]).flatMap(item => [
-      ...item.question !== undefined ? [{ label: 'question', value: item.question }] : [],
-      ...item.options ? [{ label: 'options', value: item.options.map(option => typeof option === 'string' ? option : option.title).join(', ') }] : [],
-    ]) : [],
     ...args.detail ? [
       { label: 'modelSource', value: agent.modelSource }, { label: 'thinkingSource', value: agent.thinkingSource },
       ...agent.contextUsage ? [{ label: 'contextUsage', value: `${agent.contextUsage.tokens ?? 'unknown'}/${agent.contextUsage.contextWindow} tokens${agent.contextUsage.percent === null ? '' : ` · ${agent.contextUsage.percent.toFixed(1)}%`}` }] : [],
@@ -83,10 +87,14 @@ export const readRenderers = toolRenderers<Args & { stream?: string }, Details &
     meta: data.firstLine !== undefined && data.lastLine !== undefined ? [`lines ${data.firstLine}–${data.lastLine}`] : [] }),
   expanded: data => [...readPageFields(data), data.text], // Transcript and log text are literal, never Markdown or inferred code.
 });
-export const sendRenderers = toolRenderers<Args, Details & { action: string }>({
+export const sendRenderers = toolRenderers<Args & { message: string }, Details & { action: string; answers?: Exchange[] }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent send', summary: agentDisplayName(args.id) }),
-  collapsed: data => ({ icon: '', title: data.agent.name, summary: data.action }),
-  expanded: data => [{ label: 'action', value: data.action }, ...agentFields(data.agent)],
+  collapsed: ({ agent, action, answers }, args) => ({ icon: action === 'answered' ? '✔' : '→', tone: 'success',
+    title: action === 'answered' ? `Parent → ${agent.name}` : `${agent.name} · ${action}`,
+    preview: answers ? exchangeLines(answers) : args.message ? [{ icon: '↳', title: args.message, titleTone: 'toolOutput', indent: 2 }] : [] }),
+  expanded: ({ agent, action, answers }, args) => answers ? answers.flatMap(({ question, answer }) => [
+    { label: 'question', value: question }, { label: 'answer', value: answer, tone: 'success' as const },
+  ]) : [...args.message ? [args.message] : [], ...action === 'answered' ? [] : agentFields(agent)],
 });
 export const stopRenderers = toolRenderers<Args, StopOutcome & { runId: string; name?: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent stop', summary: agentDisplayName(args.id, args.runId) }),

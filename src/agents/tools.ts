@@ -159,7 +159,8 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       const scope = agents.scope(ctx);
       await agents.manager.lookup(params.id, scope, config(), undefined, signal);
       const result = await agents.admitSend(params.id).send(params.id, params.message, scope, config(), params);
-      return text([summaryLine(agents.manager.view(result.run)), `action: ${result.action}`], { agent: agentSummary(agents.manager.view(result.run)), action: result.action });
+      const record = agents.manager.view(result.run);
+      return text([summaryLine(record), `action: ${result.action}`], { agent: agentSummary(record), action: result.action, answers: result.answers });
     } }, 'initial');
   registerBoundTool(pi, { name: 'agent_stop', ...stopRenderers, label: 'Stop agent',
     description: 'Stop an agent and its descendants, and clean up their active jobs, including jobs left by earlier runs. Pass runId to limit cleanup to that run and its descendants. Waits for abort and cleanup, then reports both states.',

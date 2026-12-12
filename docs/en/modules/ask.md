@@ -42,6 +42,8 @@ When the timer expires, the panel submits automatically. It uses your current se
 
 The tool result text starts with the status and lists each question with its chosen answer. `skipped` and `timed_out` results say `not consent`, so a skipped or timed-out answer cannot authorize a destructive action.
 
+The collapsed tool result lists each question followed by its `↳ answer`. Expand to see all options, descriptions and comments. `Ask parent` identifies questions directed to a subagent’s immediate parent.
+
 ## Keys
 
 | Key | Action |

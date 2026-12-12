@@ -16,9 +16,12 @@ export type ToolCode = { code: string; label?: string } & ({ language: string; p
 export interface ToolCommand { command: string; shell: CommandShell; label?: string }
 export type ToolExpandedRow = string | ToolLine | ToolField | ToolCode | ToolCommand | Component;
 export type ToolExpansion = ToolExpandedRow[] | Component;
+/** Compact rows keep the key content visible without duplicating it above the expanded body. */
+export type ToolCaption = ToolLine & { preview?: ToolLine[] };
 export interface ToolView<A, D> {
-  call(args: A): ToolLine;
-  collapsed(details: D, args: A, text: string): ToolLine;
+  call(args: A): ToolCaption;
+  expandedCall?(args: A): ToolExpansion;
+  collapsed(details: D, args: A, text: string): ToolCaption;
   /** Sensitive fields can be echoed by diagnostics; transform text before expansion/error display. */
   redact?(args: A, text: string, isError: boolean): string;
   /** A tool can label a rejection and supply its diagnostic separately from model guidance. */
@@ -42,7 +45,10 @@ function lineText(theme: Theme, line: ToolLine): string {
 export function toolLine(theme: Theme, line: ToolLine, width: number): string {
   return truncateToWidth(lineText(theme, line), width);
 }
-const bodyLine = (theme: Theme, line: ToolLine): Component => new Text(lineText(theme, line), 0, 0);
+function compactLines(theme: Theme, caption: ToolCaption, width: number): string[] {
+  return [caption, ...caption.preview ?? []].map(line => toolLine(theme, line, width));
+}
+export const bodyLine = (theme: Theme, line: ToolLine): Component => new Text(lineText(theme, line), 0, 0);
 export function stateLine(state: string): Pick<ToolLine, 'icon' | 'tone'> {
   const icon = ['completed', 'answered'].includes(state) ? '✔' : state === 'failed' ? '✘'
     : ['stopped', 'skipped', 'cancelled'].includes(state) ? '⊘' : ['timed_out', 'limited'].includes(state) ? '⏱'
@@ -56,11 +62,11 @@ const plainText = (theme: Theme, text: string, tone: Tone = 'toolOutput') =>
 class ToolBody implements Component {
   private content?: Container;
   private codes = new Map<number, CodeComponent>();
-  private caption!: ToolLine;
+  private caption!: ToolCaption;
   private rows?: () => ToolExpansion;
   private theme!: Theme;
   private visible?: () => boolean;
-  update(caption: ToolLine, rows: (() => ToolExpansion) | undefined, theme: Theme, visible?: () => boolean): void {
+  update(caption: ToolCaption, rows: (() => ToolExpansion) | undefined, theme: Theme, visible?: () => boolean): void {
     this.caption = caption; this.rows = rows; this.theme = theme; this.visible = visible;
     this.content = undefined;
   }
@@ -95,7 +101,7 @@ class ToolBody implements Component {
   render(width: number): string[] {
     if (this.visible && !this.visible()) return [];
     return [...this.rows ? bodyLine(this.theme, this.caption).render(width)
-      : [toolLine(this.theme, this.caption, width)], ...this.body().render(width)];
+      : compactLines(this.theme, this.caption, width), ...this.body().render(width)];
   }
 }
 // A session switch can discard a row without delivering a result. The renderer state
@@ -111,11 +117,12 @@ function redrawTimer(invalidate: WeakRef<() => void>): NodeJS.Timeout {
 /** Shared state hides the call body once any result arrives, leaving one summary in the native Box. */
 export function toolRenderers<A, D>(view: ToolView<A, D>, { timing }: { timing?: (ms: number) => string } = {}): ToolRenderers {
   // Duration is the last meta item so it stays next to the summary instead of drifting to the far edge.
-  const timed = (caption: ToolLine, ms?: number): ToolLine => timing && ms !== undefined
+  const timed = (caption: ToolCaption, ms?: number): ToolCaption => timing && ms !== undefined
     ? { ...caption, meta: [...caption.meta ?? [], { text: timing(ms), tone: 'dim' }] } : caption;
   const live = (state: { startedAt?: number }) => state.startedAt === undefined ? undefined : performance.now() - state.startedAt;
   return {
-    renderCall(args, theme, ctx) {
+    renderCall(arguments_, theme, ctx) {
+      const args = arguments_ as A;
       const body = ctx.lastComponent instanceof ToolBody ? ctx.lastComponent : new ToolBody();
       // The host builds the call slot before the result slot; defer visibility until render.
       if (timing && ctx.executionStarted && !ctx.state.finished && ctx.state.startedAt === undefined) {
@@ -123,7 +130,9 @@ export function toolRenderers<A, D>(view: ToolView<A, D>, { timing }: { timing?:
         ctx.state.invalidate = ctx.invalidate;
         ctx.state.timer = redrawTimer(new WeakRef(ctx.invalidate));
       }
-      body.update(timed(view.call(args as A), live(ctx.state)), undefined, theme, () => !ctx.state.finished);
+      // A child can wait for a reply indefinitely. Its form must be readable before a result exists.
+      const expand = ctx.expanded && ctx.argsComplete && view.expandedCall;
+      body.update(timed(view.call(args), live(ctx.state)), expand ? () => expand(args) : undefined, theme, () => !ctx.state.finished);
       return body;
     },
     renderResult(result, options, theme, ctx) {

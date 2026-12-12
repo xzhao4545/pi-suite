@@ -190,7 +190,11 @@ test("native skip and history retain preset and custom selections together and k
       '3. Multi → C, D + custom: multi text', '4. Text → custom: partial'].join('\n'));
     assert.partialDeepStrictEqual(result.details, expected);
     const history = new ToolExecutionComponent('ask_user', 'partial', params, { outputPad: 0 }, tool, terminal(), process.cwd());
-    history.updateResult({ ...result, isError: false }); history.setExpanded(true);
+    history.updateResult({ ...result, isError: false });
+    const preview = history.render(60).map(stripVTControlCharacters).join('\n');
+    assert.match(preview, /skipped · not consent/);
+    assert.match(preview, /Unanswered\s+↳ unanswered[\s\S]*C, D \+ custom: multi text[\s\S]*↳ partial/);
+    history.setExpanded(true);
     const text = history.render(120).map(stripVTControlCharacters).join('\n');
     assert.match(text, /☑ C/); assert.match(text, /☑ D/); assert.match(text, /☑ ✎ multi text/);
     assert.doesNotMatch(text, /Type your own answer/);

@@ -147,12 +147,15 @@ test('actual child any/all waits preserve pending runs and an unrelated direct q
     const early = (await waiting).details as WaitResult;
     assert.equal(early.reason, 'question'); assert.deepEqual(early.pending, [target.record.id]);
     assert.equal(early.others[0].id, question.record.id); assert.equal(early.others[0].question, true);
+    assert.equal(early.others[0].questionView?.questions[0].question, 'QUESTION_FOR_PARENT');
     assert.equal(question.record.state, 'waiting'); assert.ok(question.question);
     assert.match(h.statuses.get('pi-suite:runtime')!, /🤖2/);
     const progress = await h.invoke('agent_get', { id: question.record.id });
     assert.equal((progress.details as { agent: { state: string } }).agent.state, 'waiting');
     assert.match(output(await h.invoke('agent_read', { id: question.record.id, stream: 'transcript' })), /QUESTION_FOR_PARENT/);
-    await h.invoke('agent_send', { id: question.record.id, message: 'yes' }); await question.done.promise;
+    const reply = await h.invoke('agent_send', { id: question.record.id, message: 'yes' }); await question.done.promise;
+    assert.partialDeepStrictEqual(reply.details, { answers: [{ question: 'QUESTION_FOR_PARENT', answer: 'Proceed' }] });
+    assert.match(output(reply), /action: answered$/);
     assert.equal(question.record.state, 'completed');
     const finished = output(await h.invoke('agent_get', { id: question.record.id }));
     assert.match(finished, /result \(untrusted data\):\nquestion answered/);

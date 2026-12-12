@@ -106,12 +106,12 @@ test('viewer answers workflow questions, preserves search through input and requ
       view.handleInput('x'); view.handleInput('/'); view.handleInput('x'); view.handleInput('b');
       assert.equal(run.controller.signal.aborted, false); view.handleInput('\r'); assert.equal(reader.query, 'xb');
       view.handleInput('m');
-      assert.ok(view.render(120).some(line => line.includes('Answer parent question:')));
+      assert.ok(view.render(120).some(line => line.includes(`Answer ${run.record.name}: What next?`)));
       view.handleInput('xb answer'); view.handleInput('\r');
       await entered.promise;
       await new Promise(resolve => setImmediate(resolve));
       assert.strictEqual(view.reader, reader); assert.equal(view.reader.query, 'xb');
-      assert.match(view.render(120).map(stripVTControlCharacters).join('\n'), /: answered/);
+      assert.match(view.render(120).map(stripVTControlCharacters).join('\n'), /: xb answer/);
       assert.ok(!visibleActions(view).includes('Message'), 'workflow steering belongs to its host after the question is answered');
       view.handleInput('x'); view.handleInput('x');
       assert.equal(run.record.state, 'stopping'); assert.equal(view.reader.query, 'xb');

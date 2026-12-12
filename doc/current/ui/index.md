@@ -318,7 +318,7 @@ DetailsView 的 `bottom` 回调提供 1–2 行底部信息，DetailsView 按实
 
 `tool-render.ts` 的 `toolRenderers(view)` 为 Suite 工具生成 `renderCall`/`renderResult`：
 
-- 结果到达前显示调用摘要行（`view.call`）。第一个部分或最终结果到达后隐藏调用行，只显示结果摘要（`view.collapsed`）。
+- 结果到达前显示调用摘要行（`view.call`），参数完整后可用 `view.expandedCall` 展开待答表单。第一个部分或最终结果到达后隐藏调用行，由结果摘要（`view.collapsed`）接管。两种摘要的 `preview` 都是逐行按宽度截断的 `ToolLine`，展开时由详细正文替代。
 - 背景、外壳与 outputPad 由 Pi 默认 Box 负责，正文不画横线。主会话中的单项鼠标展开与默认 Ctrl+O 全部展开由 Pi 管理。
 - 展开内容由 `view.expanded` 返回，可以是字符串（字面量）、`ToolLine`、`ToolField`（`标签: 值`）、`ToolCode`、`ToolCommand` 或组件；未提供时显示结果全文。
 - `ToolCode` 用给定 language 或从 path 推断的语言调用 Pi 原生高亮，推断不出语言时按字面量显示；`ToolCommand` 使用 [命令结构高亮](command-highlighting.md)。

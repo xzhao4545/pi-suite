@@ -234,10 +234,10 @@ Ctrl+H 或 History 打开历史：上方为当前会话分支的 transcript，�
 
 | 位置 | 内容 |
 | --- | --- |
-| 调用行 | 标题 `Ask`（subagent 为 `Ask parent`）；单题显示题干前 60 列，批量显示 `N questions` |
-| 折叠结果 | 单题为 `题干 → 答案`（题干前 40 列）；批量为 `N answered`；`skipped` 前加 `skipped · `；`cancelled` 只显示状态 |
-| 折叠标签 | `auto-selected`、`not consent`（`timed_out` 和 `skipped`）、`N unanswered`、`source: parent` |
-| 展开结果 | 状态、consent、source、heading，以及每题的题干、带标记的选项和说明、自定义文字、comment、自动答案标记和未答标记；已选项为 success 色 |
+| 调用行 | 标题 `Ask`（subagent 为 `Ask parent`）；单题显示题干，批量显示标题和逐题预览；参数完整后可展开查看选项和说明 |
+| 折叠结果 | 按原顺序分行显示题干和 `↳ 答案`，批量按题编号，重名选项标原序号，未答项显示 `unanswered`；`cancelled` 只显示状态 |
+| 折叠标签 | 父级回答用 `Ask parent` 标明来源；非正常作答显示状态，`timed_out` 和 `skipped` 标明 `not consent`，有自动选择时显示 `auto-selected` |
+| 展开结果 | 非正常作答的状态和来源、consent、heading，以及每题的题干、带标记的选项和说明、自定义文字、comment、自动答案标记和未答标记；已选项为 success 色 |
 
 询问期间的历史与主界面使用同一 renderer。主会话工具结果的单项点击与 Pi 默认 Ctrl+O 由宿主管理；历史中用 `t`/`i` 切换，不提供主会话的鼠标操作。较早记录中的题目若带 `context`，展开时按该记录显示；当前参数与新结果不含 `context`，旧记录不被改写。
 

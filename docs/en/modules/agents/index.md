@@ -54,6 +54,8 @@ When a subagent calls `ask_user`, the question goes to its direct parent, and th
 - A message that exactly matches an option ID or title selects it; anything else is a free-text answer.
 - For multiple choice, send a JSON array of strings. For a batch, send a JSON array with one element per question.
 
+Notifications, `wait`, foreground `agent_start` and `agent_get` show the questions directly. `Name → Parent` marks a question and `Parent → Name` marks the reply. Batch replies pair each question with its answer and show option titles instead of IDs. Expand to read the full text, including options and descriptions on questions.
+
 The answer carries `source: parent`, so the child cannot present it as the user's own approval. The question uses `ask.timeout` unless it set its own; a timeout or cancellation stops the child.
 
 ## Mentions
@@ -86,7 +88,7 @@ Set `agents.mentions` to `false` to turn this off.
 | `b` | Move a running foreground run to the background. |
 | `x` twice | Stop the run subtree, or cancel a queued run. On a finished run with leftover jobs, clean up those jobs. You can keep reading, switch pages, control another run or exit while cleanup continues. |
 
-Runs shows one row per agent, using its latest run. The preview shows `model · thinking`, compact token counts and runtime, and the percentage of prompt tokens read from cache. Dock, Runs and the latest transcript show session totals. Details also shows the current run and original task; press `r` for individual runs. Context usage reflects the current model's window, not a sum. The message prompt reads `Message <name>`, `Resume <name>` or `Answer parent question`. Only the agent's latest run accepts messages.
+Runs shows one row per agent, using its latest run. The preview shows `model · thinking`, compact token counts and runtime, and the percentage of prompt tokens read from cache. Dock, Runs and the latest transcript show session totals. Details also shows the current run and original task; press `r` for individual runs. Context usage reflects the current model's window, not a sum. The message prompt reads `Message <name>`, `Resume <name>` or `Answer <name>: <question>`. Only the agent's latest run accepts messages.
 
 Records from other sessions or branches in Workspace scope are marked **Read only**. You can read them, but cannot message, stop or reconfigure them.
 

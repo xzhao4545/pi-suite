@@ -1,4 +1,5 @@
 import { normalize, type AskParams, type AskResult, type Question, type Response } from '../ask/schema.ts';
+import { selection } from '../ask/result.ts';
 import { ToolError } from '../runtime/errors.ts';
 import type { NotificationView } from '../runtime/notifications.ts';
 import type { Execution } from './types.ts';
@@ -7,7 +8,8 @@ export function questionNotification(run: Execution): { text: string; view: Noti
   const { id, name } = run.record, state = 'waiting(parent)';
   const body = [...run.question!.questions.flatMap(question => [question.question, ...question.options.map(option => `${option.id}: ${option.title}`)]),
     `answer: agent_send({"id":"${id}","message":"…"})`].filter(Boolean).join('\n');
-  return { text: `${id} ${name} ${state}\n${body}`, view: { title: 'Agent question', state, meta: [id, name], body } };
+  // Keep the model's option IDs and reply syntax out of the human-readable view.
+  return { text: `${id} ${name} ${state}\n${body}`, view: { title: 'Agent question', question: { name, questions: run.question!.questions } } };
 }
 export function questionText(run: Execution): string { return questionNotification(run).text; }
 export async function askParent(run: Execution, params: AskParams, timeoutMs: number, changed: () => void, signal?: AbortSignal): Promise<{ result: AskResult; questions: Question[] }> {
@@ -51,7 +53,7 @@ function answer(question: Question, text: string | string[]): Response {
   if (Array.isArray(text)) throw new ToolError('INVALID_ANSWER', 'The selection array needs valid choices. Send a nonempty array of exact option IDs or titles.');
   return { kind: 'freeform', text };
 }
-export function answerParent(run: Execution, message: string): void {
+export function answerParent(run: Execution, message: string) {
   const questions = run.question!.questions;
   const inputs: unknown = questions.length > 1 ? JSON.parse(message)
     : [questions[0].allowMultiple && message.trim().startsWith('[') ? JSON.parse(message) : message];
@@ -59,5 +61,9 @@ export function answerParent(run: Execution, message: string): void {
     && (!Array.isArray(input) || input.some(item => typeof item !== 'string')))) {
     throw new ToolError('INVALID_ANSWER', 'Answer shape does not match the questions. Send one string per question, or a string array for multiple selections.');
   }
-  run.question!.finish({ status: 'answered', responses: questions.map((question, index) => answer(question, inputs[index])) });
+  const responses = questions.map((question, index) => answer(question, inputs[index]));
+  run.question!.finish({ status: 'answered', responses });
+  // finish clears the pending form. Save the resolved choices, not the wire-format message.
+  return responses.map((response, index) => ({ question: questions[index].question,
+    answer: response.kind === 'selection' ? selection(questions[index], response) : response.text }));
 }

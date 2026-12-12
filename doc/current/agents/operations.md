@@ -17,17 +17,17 @@
 
 ### 工具显示
 
-工具结果默认折叠为一行。显示名称，不用 ID 代替名称；只有 ID 的调用按 [进程内查名规则](runtime.md#进程注册与-reload) 回退。模型正文和通知仍用 agent ID 与 run ID，工具参数不改写。
+工具结果默认折叠为一行摘要；有提问或消息时，正文预览独立成行。显示名称，不用 ID 代替名称；只有 ID 的调用按 [进程内查名规则](runtime.md#进程注册与-reload) 回退。模型正文和通知仍用 agent ID 与 run ID，工具参数不改写。
 
 | 结果 | 折叠行 |
 | --- | --- |
-| `agent_start` | 状态；显式请求前台且有耗时时显示秒数；另标出转后台或调度。 |
+| `agent_start` | 状态；显式请求前台且有耗时时显示秒数；另标出转后台或调度。因提问返回时显示题干，其他子代理的问题单独标出提问者。 |
 | `agent_list` | 条数、状态筛选和范围；有下一页时提示 `more`。 |
 | `agent_get` | 状态或待答问题。 |
 | `agent_read` | 流、字节区间和总字节数。 |
-| `agent_send` | 实际动作。 |
+| `agent_send` | 答复时显示 `Parent → 名称` 和逐题问答；引导、排队、恢复显示名称、动作和消息预览。 |
 | `agent_stop` | 状态、清理结果和额外受影响的对象数；结果保存名称，供回放使用。 |
-| `wait` | 结算比例；展开时按同一进程内查名规则显示普通 agent 的结果及待完成项。 |
+| `wait` | 结算比例和收到的问题；展开时按同一进程内查名规则显示普通 agent 的结果及待完成项。 |
 
 展开可查看对应工具的完整输入或本页正文、模型与 thinking、用量、错误和待答问题。调度按字段显示，待答问题逐题显示问题与选项，停止结果逐行显示受影响的对象及其清理结果。列表逐项显示名称与状态，ID 和 run ID 用弱色显示。通用展开键、鼠标和错误显示见 [工具正文](../ui/index.md#工具正文)；child 内工具的显示见下文 [Transcript](#transcript)。
 
@@ -99,7 +99,7 @@ Enter 不发送消息，也不执行停止。查看器保留内存 transcript �
 ### 消息
 
 1. 在 Runs 或 Transcript 按 `m`，在原视图底部打开 Pi 的多行编辑器。提示显示目标名称或待答问题。默认 Enter 发送、Shift+Enter 或 Ctrl+J 换行；实际键位取宿主绑定。支持中文、粘贴、撤销和原生光标。编辑或搜索时，键盘输入不触发查看器动作。
-2. 提示为 `Message <名称>: `（活动 run）、`Resume <名称>: `（已结束 run）或 `Answer parent question: `（待答问题）。提交时再次检查所选 run：只向该 agent 的最新 run 发送，且该 run 须当前分支可见、非只读。活动 run 须已开始且不在停止中；已结算的 run 在该 agent 没有停止操作进行时恢复为新的 run。旧 run 的草稿不转给下一次执行。workflow child 的消息仅用于回答当前可见的挂起问题。
+2. 提示为 `Message <名称>: `（活动 run）、`Resume <名称>: `（已结束 run）或 `Answer <名称>: <题干>`（待答问题，提交后显示答案摘要）。提交时再次检查所选 run：只向该 agent 的最新 run 发送，且该 run 须当前分支可见、非只读。活动 run 须已开始且不在停止中；已结算的 run 在该 agent 没有停止操作进行时恢复为新的 run。旧 run 的草稿不转给下一次执行。workflow child 的消息仅用于回答当前可见的挂起问题。
 3. 成功后显示 `answered`、`steered`、`queued` 或 `resumed`，保持原视图和阅读位置。不在底部时不会跳回底部；仅在 Transcript 内发送并得到 `resumed` 时，阅读器滚到底部以跟随新 run。空白提交、Esc、草稿重试和发送中的行为见 [输入与选择](../ui/index.md#输入与选择)。
 
 ### 所属 Jobs
@@ -131,7 +131,7 @@ Runs 和 Transcript 的 `j` 列出所选 run 子树创建的[活动 job](progres
 
 ## 父级回答
 
-child 的 `ask_user` 使用共享的问答参数和返回格式，挂起时显示 `waiting(parent)`。问题只交给直接父级：顶级走主会话通知，嵌套通过父 child 的通知或 `wait` 送达。顶层 workflow child 的待答问题也可由所属主会话回答。通知列出问题、选项 ID、标题和 `agent_send` 用法。
+child 的 `ask_user` 使用共享的问答参数和返回格式，挂起时显示 `waiting(parent)`。问题只交给直接父级：顶级走主会话通知，嵌套通过父 child 的通知或 `wait` 送达。顶层 workflow child 的待答问题也可由所属主会话回答。模型收到的通知列出问题、选项 ID、标题和 `agent_send` 用法。界面用 `名称 → Parent` 标出方向，按题显示题干，展开查看选项、推荐标记和说明。`agent_send` 在答题时把题干和解析后的答案写入 `details.answers`；回放不依赖活动 run，选择题显示标题而非选项 ID，重名时标出原序号。
 
 问题请求 ID 为 `agent:<agentId>:<runId>:ask`；消费和撤销只针对该次 run。结果使用独立的请求，见 [结果通知](progress.md#结果通知)。
 

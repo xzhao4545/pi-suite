@@ -90,13 +90,14 @@ export function agentMessage(ctx: ExtensionContext, agents: Pick<AgentsModule, '
   readonly: boolean, config: () => SuiteConfig, sent?: (result: Awaited<ReturnType<AgentsModule['manager']['send']>>) => void): InlineRequest {
   const {get, canMessage} = agentControls(ctx, agents, id, () => runId, readonly);
   const {record, run} = get();
-  const prompt = run?.question ? 'Answer parent question: ' : active(record.state) ? `Message ${record.name}: ` : `Resume ${record.name}: `;
+  const prompt = run?.question ? `Answer ${record.name}: ${run.question.questions.map(item => item.question).join(' · ')}`
+    : active(record.state) ? `Message ${record.name}: ` : `Resume ${record.name}: `;
   return {multiline: true, prompt, submit: async message => {
     // The composer can outlive a run; never send an old reader's input to its successor.
     if (!canMessage()) throw new Error('This run no longer accepts messages');
     const result = await agents.admitSend(id).send(id, message, agents.scope(ctx), config());
     sent?.(result);
-    return `${record.name}: ${result.action}`;
+    return result.answers ? `${record.name}: ${result.answers.map(item => item.answer).join(' · ')}` : `${record.name}: ${result.action}`;
   }};
 }
 

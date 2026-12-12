@@ -412,8 +412,8 @@ export class AgentManager {
       throw new ToolError('INVALID_ARGS', 'model and thinking are only for resuming a finished agent. Omit them to answer or steer.', id);
     }
     if (run?.question && this.questionVisible(record, scope)) {
-      answerParent(run, message); run.autoResumes = undefined;
-      return { action: 'answered' as const, run };
+      const answers = answerParent(run, message); run.autoResumes = undefined;
+      return { action: 'answered' as const, run, answers };
     }
     if (!this.visible(record, scope)) throw new ToolError('NOT_OWNER', `${id} is not a direct child visible in this session. Send from its direct parent on the branch that started it.`, id);
     if (run && !run.settled && !active(run.record.state)) throw new ToolError('NOT_RUNNING', `${id} is still finishing. Wait for it to finish before sending another message.`, id);

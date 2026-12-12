@@ -13,7 +13,7 @@ import { active, executing, type AgentRecord, type Execution, type ParentScope }
 import { AGENT_ENTRY, recordsIn } from './records.ts';
 import { agentTotals, groupAgentRuns } from './run-groups.ts';
 import { retrySuffix } from './retry.ts';
-import { questionNotification, questionText } from './questions.ts';
+import { questionNotification } from './questions.ts';
 import { agentRuntime } from './runtime.ts';
 import type { AgentManager } from './manager.ts';
 import { customRendererLookup, toolRenderer } from '../runtime/tools.ts';
@@ -186,9 +186,9 @@ export class AgentsModule implements Waitable {
   private request(item: Settlement): string { return `agent:${item.id}:${item.runId}${item.question ? ':ask' : ':result'}`; }
   settlement(id: string): Settlement {
     const { record, run } = this.manager.get(id);
-    const question = run?.question && !run.question.seen;
+    const question = run?.question && !run.question.seen ? questionNotification(run) : undefined;
     return { id, runId: record.runId, state: record.state, settled: !active(record.state), question: Boolean(question),
-      summary: question ? questionText(run!) : active(record.state) ? summaryLine(record) : resultSummary(record) };
+      questionView: question?.view.question, summary: question?.text ?? (active(record.state) ? summaryLine(record) : resultSummary(record)) };
   }
   unread(): Settlement[] { return this.unreadNotices().map(({ item }) => item); }
   private unreadNotices(): { item: Settlement; view: () => NotificationView }[] {
@@ -200,7 +200,7 @@ export class AgentsModule implements Waitable {
         const record = this.manager.view(run);
         const question = run.question && !run.question.seen ? questionNotification(run) : undefined;
         const item: Settlement = { id: record.id, runId: record.runId, state: record.state, settled: !active(record.state),
-          question: Boolean(question), summary: question?.text ?? `Agent result: ${resultSummary(record)}` };
+          question: Boolean(question), questionView: question?.view.question, summary: question?.text ?? `Agent result: ${resultSummary(record)}` };
         return { item, view: () => question?.view ?? resultView(record) };
       });
   }

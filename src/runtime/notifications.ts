@@ -1,11 +1,12 @@
 import type { AgentBeforeSettleEvent, BeforeAgentStartEventResult, BoundaryResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
+import type { AgentQuestion } from '../ask/exchange.ts';
 import type { SessionBinding } from "./binding.ts";
 
 // Jobs, agents, workflows and Goal share this delivery path; UI readers never send follow-ups.
 type Source = "event" | "goal-continuation" | "reminder";
 /** Display only; content remains the model-facing notification protocol. */
-export type NotificationView = { title: string; state?: string; meta?: string[]; body?: string };
+export type NotificationView = { title: string; state?: string; meta?: string[]; body?: string; question?: AgentQuestion };
 type Pending = { text: string; source: Source; delivered?: () => void; view?: NotificationView };
 type Segment = { requestId: string; source: Source; view?: NotificationView };
 const AWAIT_USER = 'pi-suite:await-user';

@@ -2,10 +2,11 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { ToolError } from './errors.ts';
 import { WAIT_ID_PATTERN, registerBoundTool } from './tools.ts';
+import type { AgentQuestion } from '../ask/exchange.ts';
 import { waitRenderers } from './wait-render.ts';
 
 /** Separate progress counters let wait consume monitor and hands-free updates without consuming the result. */
-export type Settlement = { id: string; runId?: string; state: string; summary: string; settled: boolean; question?: boolean; event?: number; update?: number };
+export type Settlement = { id: string; runId?: string; state: string; summary: string; settled: boolean; question?: boolean; questionView?: AgentQuestion; event?: number; update?: number };
 export interface Waitable {
   readonly prefix: string;
   settlement(id: string): Settlement;

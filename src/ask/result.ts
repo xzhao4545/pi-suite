@@ -19,7 +19,7 @@ const clip = (text: string) => {
   const chars = [...text.replace(/\s+/g, ' ').trim()];
   return chars.length > QUESTION_WIDTH ? chars.slice(0, QUESTION_WIDTH - 1).join('') + '…' : chars.join('');
 };
-function selection(question: Question, response: Extract<Response, { kind: 'selection' }>): string {
+export function selection(question: Pick<Question, 'options'>, response: Extract<Response, { kind: 'selection' }>): string {
   const counts = new Map<string, number>();
   const positions = new Map(question.options.map((option, index) => [option.id, index + 1]));
   for (const option of question.options) counts.set(option.title, (counts.get(option.title) ?? 0) + 1);
