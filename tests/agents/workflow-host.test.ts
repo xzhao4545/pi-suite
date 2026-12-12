@@ -321,7 +321,7 @@ test('native workflow UI wraps phones, keeps exact phases and retains reader/sea
     let frames = 0, reader: unknown;
     task.status = 'running'; task.control = {pause() {}, resume() {}, isPaused: () => task.status === 'paused', skip: () => false, retry: () => false};
     const context = {...h.ctx, ui: {...h.ctx.ui, custom: async (factory: Function) => new Promise<void>((resolve, reject) => {
-      Promise.resolve(factory(terminal(), h.ctx.ui.theme, getKeybindings() as never, resolve)).then(frame => {
+      Promise.resolve(factory(terminal(), h.ctx.ui.theme, getKeybindings() as never, resolve)).then(async frame => {
         frame.render(40); frames++;
         if (frames === 1) {
           const available = () => frame.actions.filter((action: {available?: () => boolean}) => action.available?.() !== false).map((action: {label: string}) => action.label);
@@ -331,14 +331,17 @@ test('native workflow UI wraps phones, keeps exact phases and retains reader/sea
           assert.deepEqual(available(), ['Open children / gates', 'Replay journal']);
           task.status = 'running';
           reader = frame.reader; frame.reader.scroll(3); frame.reader.query = 'literal';
-          frame.handleInput('p');
-        } else { assert.strictEqual(frame.reader, reader); assert.equal(frame.reader.query, 'literal'); frame.handleInput('\x1b'); }
+          frame.handleInput('p'); frame.handleInput('p');
+          await until(() => available().includes('Resume'));
+          assert.strictEqual(frame.reader, reader); assert.equal(frame.reader.query, 'literal');
+          frame.handleInput('\x1b'); frame.dispose();
+        } else assert.fail('Pause must not reopen the reader');
       }).catch(reject);
     })}} as unknown as ExtensionContext;
     const binding = new SessionBinding(); binding.bind(context);
     const workflows = new WorkflowsModule(h.pi, binding, new Notifications(h.pi, binding), new Dock(), {} as never, h.manager);
     await showWorkflow(context, {workflows, agents: {} as never, dock: new Dock(), config: () => loadConfig(h.root)}, task);
-    assert.equal(frames, 2); assert.equal(task.status, 'paused');
+    assert.equal(frames, 1); assert.equal(task.status, 'paused');
     task.status = 'completed'; task.control = undefined;
     file(join(h.root, 'workflows', 'browser.js'), script('return "SAVED_SOURCE_MARKER";'));
     let browserPhase = 0;

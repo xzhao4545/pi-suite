@@ -210,6 +210,8 @@ ActionBar（`actions.ts`）由 DetailsView、BrowserView 与 TerminalView 共用
 - 多个动作可以共用一个键，前提是同时只有一个可用（例如 Pause/Resume）。
 - 需要确认的动作第一次按键只显示 `Press <key> again to <action> · any other key cancels`，同一键再按一次才执行；其他按键、切换记录或焦点离开列表都取消确认。`x` 的提示为 error 色，其他为 warning 色。
 - 搜索与输入期间文字键交给输入框，不触发动作。
+- `PendingActions`（`actions.ts`）按管理器和目标 ID 共享进行中的 UI 请求。动作在调用管理器前占用该 ID，成功或失败后释放；不同目标可并行。列表与详情只在挂载期间订阅刷新，退出不取消请求。跟随最新 run 的页面还把确认绑定到具体 run，防止第二次按键作用于后继 run。
+- 停止、暂停等操作直接在当前页面发起，管理器负责实际状态和清理结果。只有进入其他页面或对话框才交接焦点，不能让静态过渡帧占用等待清理的时间。
 
 ### ScrollView
 

@@ -29,6 +29,6 @@
 
 ## 管理调度
 
-`/subagents schedules` 列出当前会话的调度，包括规则、下次运行时间、最近状态、运行次数和最近的 agent。Enter 打开详情，**x Cancel schedule** 经确认后删除调度。取消只阻止之后的触发；已启动的运行用 `agent_stop` 停止。
+`/subagents schedules` 列出当前会话的调度，包括规则、下次运行时间、最近状态、运行次数和最近的 agent。Enter 打开详情，**x Cancel schedule** 经确认后删除调度。等待删除时可切页或退出。取消只阻止之后的触发；已启动的运行用 `agent_stop` 停止。
 
 扩展可以监听 `subagents:scheduler_ready` 和 `subagents:scheduled` 事件（`added`、`removed`、`fired`、`error`）。

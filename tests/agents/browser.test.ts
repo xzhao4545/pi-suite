@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import type { ExtensionCommandContext, ExtensionContext, ExtensionUIContext } from '@earendil-works/pi-coding-agent';
-import { getKeybindings, visibleWidth } from '@earendil-works/pi-tui';
+import { getKeybindings, visibleWidth, type OverlayHandle } from '@earendil-works/pi-tui';
+import { readerTerminal, regularReaderTerminal } from '../support/reader.ts';
+import { workflowRuntime } from '../../src/agents/workflow/manager.ts';
 import { acquireRuntime } from '../../src/jobs/runtime.ts';
 import { BrowserView, compareActivity } from '../../src/ui/browser.ts';
 import { DetailsView } from '../../src/ui/details.ts';
@@ -68,21 +70,21 @@ test('subagents navigates pages and empty filters without menu rows or model wor
             assert.equal(view.getSelectedItem()?.value, queued.record.id); assert.match(text(), /Filter: probe/);
             view.handleInput('\x1b[D'); // The Left that switched from Types must not arm Runs' exit.
             chooseBrowserAction(view, 'Cancel queued'); assert.match(text(), /Press x again to cancel queued/);
-            assert.equal(queued.controller.signal.aborted, false); view.handleInput('x'); break;
-          case 4:
+            assert.equal(queued.controller.signal.aborted, false); view.handleInput('x');
+            // The existing filtered frame reflects cancellation without reopening.
             assert.match(text(), /Queued 0/); assert.match(text(), /No matches · press Esc to clear filter/);
             const navigation = stripVTControlCharacters(view.render(600).at(-3)!);
             for (const hint of ['←← close', 'Esc clear filter', '1-4', 'w scope', 's state', '/ filter', 'Tab details']) assert.ok(navigation.includes(hint), `empty lists retain ${hint}`);
             view.handleInput('s'); break;
-          case 5:
+          case 4:
             assert.match(text(), /Finished 1/); assert.equal(view.getSelectedItem()?.value, queued.record.id);
             assert.doesNotMatch(text(), /cancel queued|stop subtree/);
             view.handleInput('w'); break;
-          case 6:
+          case 5:
             assert.match(text(), /Scope \(w\): This session · Workspace/); assert.match(text(), /Runs · Workspace · Finished/); assert.match(text(), /Filter: probe/);
             assert.equal(view.getSelectedItem()?.value, queued.record.id);
             view.handleInput('w'); break;
-          case 7:
+          case 6:
             assert.match(text(), /Runs · This session · Finished/); assert.equal(view.getSelectedItem()?.value, queued.record.id);
             view.handleInput('\x1b'); view.handleInput('\x1b'); break;
           default: assert.fail('Unexpected browser reopen');
@@ -90,9 +92,58 @@ test('subagents navigates pages and empty filters without menu rows or model wor
       }).catch(reject);
     });
     await h.session.extensionRunner.getCommand('subagents')!.handler('', {...ctx, ui: {...ctx.ui, custom}} as ExtensionCommandContext);
-    assert.equal(phase, 8); assert.equal((await queued.done.promise).state, 'stopped'); assert.equal(running.controller.signal.aborted, false);
+    assert.equal(phase, 7); assert.equal((await queued.done.promise).state, 'stopped'); assert.equal(running.controller.signal.aborted, false);
     assert.equal(h.faux.state.callCount, 1, 'navigation and filtering never request a model response');
   } finally { gate.resolve(); await h.dispose(); rmSync(root, {recursive: true, force: true}); }
+});
+
+test('native Runs and Workflows keep focus through delayed stops, including a second target in its detail page', {timeout: 20000}, async () => {
+  for (const page of ['runs', 'workflows']) for (const create of [regularReaderTerminal, readerTerminal]) {
+    const gate = Promise.withResolvers<void>(), native = create(32, 120), {tui} = native;
+    let ctx!: ExtensionContext;
+    const h = await host({persisted: true, tools: ['agent_workflow'], extend: pi => pi.on('session_start', (_event, context) => { ctx = context; })});
+    try {
+      const agents = agentRuntime().owner, workflows = workflowRuntime().owner;
+      for (const name of ['one', 'two']) {
+        const entered = Promise.withResolvers<void>();
+        h.faux.setResponses([async () => { entered.resolve(); await gate.promise; return fauxAssistantMessage('released'); }]);
+        if (page === 'runs') await agents.start({name, prompt: name}, {ctx}, loadConfig(ctx.cwd));
+        else await h.session.getToolDefinition('agent_workflow')!.execute(name, {
+          script: `export const meta = {name: '${name}', description: 'stop test'}; return agent('${name}');`,
+        }, new AbortController().signal, undefined, ctx as never);
+        await entered.promise;
+      }
+      const stopping = () => (page === 'runs' ? [...agents.runs.values()].map(run => run.controller)
+        : [...workflows.tasks.values()].map(task => task.abortController)).filter(controller => controller.signal.aborted).length;
+      let frames = 0;
+      const custom: ExtensionUIContext['custom'] = (factory, options) => new Promise((resolve, reject) => {
+        let handle: OverlayHandle, dispose: (() => void) | undefined;
+        Promise.resolve(factory(tui, ctx.ui.theme, getKeybindings() as never, value => {
+          handle.hide(); dispose?.(); resolve(value);
+        })).then(view => {
+          dispose = view.dispose?.bind(view);
+          handle = tui.showOverlay(view, typeof options?.overlayOptions === 'function' ? options.overlayOptions() : options?.overlayOptions);
+          options?.onHandle?.(handle); tui.renderNow(); frames++;
+          if (frames <= 2) {
+            assert.ok(frames === 1 ? view instanceof BrowserView : view instanceof DetailsView);
+            native.send('x'); native.send('x'); native.send('x'); native.send('x');
+            assert.equal(stopping(), frames);
+            assert.ok(handle.isFocused(), 'a frozen transition frame must not capture the keyboard');
+            assert.match(stripVTControlCharacters(view.render(120).join('\n')), /stopping/);
+            if (frames === 1) { native.send('\x1b[B'); native.send('\r'); }
+            else native.send('\x1b');
+          } else if (frames === 3) native.send('2');
+          else {
+            assert.match(stripVTControlCharacters(view.render(120).join('\n')), /Subagents ▸ Types/);
+            native.send('\x1b');
+          }
+        }).catch(reject);
+      });
+      await h.session.extensionRunner.getCommand('subagents')!.handler(page, {...ctx, ui: {...ctx.ui, custom}} as ExtensionCommandContext);
+      assert.equal(frames, 4); assert.equal(tui.hasOverlay(), false);
+      assert.equal([...agents.runs.values()].filter(run => !run.settled).length, 2);
+    } finally { gate.resolve(); native.dispose(); await h.dispose(); }
+  }
 });
 
 test('Runs and Jobs reopen in All and keep activity ahead of newer completed records', {timeout: 15000}, async () => {

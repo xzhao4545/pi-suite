@@ -68,7 +68,7 @@ The journal records every `agent()` call. Resuming reuses the leading calls whos
 | --- | --- |
 | Enter | Open run details, or a saved workflow's source. |
 | `p` | Pause or resume new agent starts. Agents already running continue. |
-| `x` twice | Stop the workflow, its children and their jobs. |
+| `x` twice | Stop the workflow, its children and their jobs. While it shows `stopping`, you can keep browsing or exit without interrupting cleanup. |
 | `r` | Replay a finished run with the same script and args, reusing the unchanged prefix. |
 | `n` | Start a saved workflow with JSON args. |
 

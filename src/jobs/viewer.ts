@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Notifications } from '../runtime/notifications.ts';
 import type { Dock } from '../ui/dock.ts';
+import { pendingActions } from '../ui/actions.ts';
 import { showDetails } from '../ui/details.ts';
 import { TerminalView, type TerminalExit, type TerminalKeys } from '../ui/terminal.ts';
 import { ToolError } from '../runtime/errors.ts';
@@ -67,7 +68,7 @@ async function pickJob(pi: ExtensionAPI, ctx: ExtensionCommandContext, deps: Vie
   const workspace = await resolveWorkspace(ctx.cwd);
   const viewState = browseState(), navigation = new ViewerNavigation();
   while (!navigation.closed) {
-    const control = deps.jobs.control();
+    const control = deps.jobs.control(), pending = pendingActions(control);
     const { jobs, errors } = await control.list(workspace);
     for (const error of errors) ctx.ui.notify(`history error: ${error}`, 'warning');
     let changed = false, ticking = false, total = 0, finished = 0;
@@ -83,7 +84,7 @@ async function pickJob(pi: ExtensionAPI, ctx: ExtensionCommandContext, deps: Vie
           select: value => {state = value as BrowseJobState;}},
       ],
       total: () => total, selection: item => ({name: displayName(displayed.get(item.value)!.job)}),
-      subscribe: refresh => control.subscribe(refresh), ticking: () => ticking,
+      pending, subscribe: refresh => control.subscribe(refresh), ticking: () => ticking,
       items: () => {
         const rows = deps.jobs.browseRows(jobs, scope, ctx);
         measuredAt = performance.now();
@@ -113,7 +114,9 @@ async function pickJob(pi: ExtensionAPI, ctx: ExtensionCommandContext, deps: Vie
 export async function jobActions(pi: ExtensionAPI, ctx: ExtensionContext, deps: ViewerDeps, id: string, readonly = false, cwd = ctx.cwd, navigation = new ViewerNavigation()): Promise<void> {
   if (navigation.closed) return;
   const control = deps.jobs.control();
-  const {job, live} = await control.get(id, await resolveWorkspace(cwd));
+  const workspace = await resolveWorkspace(cwd);
+  if (pendingActions(control).current(id) === 'deleting') { ctx.ui.notify(`${id} is being deleted`); return; }
+  const {job, live} = await control.get(id, workspace);
   if (ctx.mode !== 'tui') {
     await showDetails(ctx, deps.dock, 'Job details', jobViewerDetails(job), 'text', navigation); return;
   }
@@ -125,11 +128,12 @@ export async function jobActions(pi: ExtensionAPI, ctx: ExtensionContext, deps: 
   const restored = snapshot ? await TerminalScreen.restore(snapshot) : undefined;
   const release = deps.notifications.hold();
   deps.dock.setDetail(true);
+  const {ui} = ctx;
   let view: JobView | undefined;
   try {
     const exit = await openReading<TerminalExit | undefined>(ctx, async (tui, theme, keys, done) => {
       view = new JobView(tui, theme, keys, {job, live, readonly, control, manager,
-        source: ownedScreen ?? restored, keys: deps.keys(), navigation}, done);
+        onError: message => ui.notify(message, 'error'), source: ownedScreen ?? restored, keys: deps.keys(), navigation}, done);
       await view.initialize(); return view;
     });
     if (exit?.action === 'transfer') {

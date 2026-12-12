@@ -96,7 +96,7 @@ test('viewer answers workflow questions, preserves search through input and requ
   const h = await setup(), gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
   try {
     h.faux.setResponses([fauxAssistantMessage(fauxToolCall('ask_user', {question: 'What next?', timeoutMs: 0})),
-      async (_context, options) => { entered.resolve(); options?.signal?.addEventListener('abort', () => gate.resolve(), {once: true}); await gate.promise; return fauxAssistantMessage('question answered'); }]);
+      async () => { entered.resolve(); await gate.promise; return fauxAssistantMessage('question answered'); }]);
     const run = await h.manager.start({prompt: 'workflow question'}, {ctx: h.ctx}, h.config, undefined, {workflowId: 'wf_viewer'});
     await until(h.manager, () => Boolean(run.question));
     let reader: DetailsView['reader'];
@@ -114,12 +114,14 @@ test('viewer answers workflow questions, preserves search through input and requ
       assert.match(view.render(120).map(stripVTControlCharacters).join('\n'), /: answered/);
       assert.ok(!visibleActions(view).includes('Message'), 'workflow steering belongs to its host after the question is answered');
       view.handleInput('x'); view.handleInput('x');
-    }, (view: DetailsView) => {
+      assert.equal(run.record.state, 'stopping'); assert.equal(view.reader.query, 'xb');
       assert.ok(!visibleActions(view).includes('Stop subtree')); view.handleInput('x'); view.handleInput('x'); view.handleInput('\x1b');
     }];
     const ctx = scripted(h.ctx, steps);
     await showAgent(ctx, {manager: h.manager, admitSend: () => h.manager, ...renderers, scope: context => ({ctx: context})}, new Dock(), run.record.id, run.record.runId, () => h.config);
-    assert.equal(steps.length, 0); assert.equal(run.record.state, 'stopped');
+    assert.equal(steps.length, 0); assert.equal(run.record.state, 'stopping');
+    gate.resolve(); await run.done.promise; await new Promise(resolve => setImmediate(resolve));
+    assert.equal(run.record.state, 'stopped');
     assert.ok(h.notices.some(notice => /cleanup confirmed/.test(notice.text)));
   } finally { gate.resolve(); await h.cleanup(); }
 });

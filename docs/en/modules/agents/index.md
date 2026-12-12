@@ -84,7 +84,7 @@ Set `agents.mentions` to `false` to turn this off.
 | `j` | Jobs created by this run. |
 | `c` | Change model and thinking for this run's next request. |
 | `b` | Move a running foreground run to the background. |
-| `x` twice | Stop the run subtree, or cancel a queued run. On a finished run with leftover jobs, clean up those jobs. |
+| `x` twice | Stop the run subtree, or cancel a queued run. On a finished run with leftover jobs, clean up those jobs. You can keep reading, switch pages, control another run or exit while cleanup continues. |
 
 Runs shows one row per agent, using its latest run. The preview shows `model · thinking`, compact token counts and runtime, and the percentage of prompt tokens read from cache for that run. The message prompt reads `Message <name>`, `Resume <name>` or `Answer parent question`. Only the agent's latest run accepts messages.
 

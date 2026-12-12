@@ -1,5 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { browse, browseState, compareActivity, type BrowsePage, type BrowseState } from '../../ui/browser.ts';
+import { pendingActions } from '../../ui/actions.ts';
 import { showDetails } from '../../ui/details.ts';
 import { isActive as jobActive } from '../../jobs/state.ts';
 import type { DisplayField } from '../../ui/browser-chrome.ts';
@@ -71,6 +72,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
           { key: 's', label: 'State', items: () => RUN_FILTERS.map(filter => ({ value: filter,
             label: `${filter[0].toUpperCase()}${filter.slice(1)}`, description: String(counts[filter]) })),
             selected: () => state.filter, select: (value, done) => { changed = true; change(value as RunFilter, state.workspace, done); } }],
+        pending: pendingActions(agents.manager),
         subscribe: refresh => {
           const off = agents.manager.subscribe(refresh);
           const offOutput = history ? undefined : agents.manager.subscribeOutput?.(runId => {
@@ -112,7 +114,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
           const runs = displayed.get(item.value)!, [record] = runs;
           const readOnly = readonly(record), controls = agentControls(ctx, agents, record.id, () => record.runId, readOnly);
           const run = (value: string) => () => { action = value; done(item.value); };
-          const pending = record.state === 'queued';
+          const target = () => record.runId;
           return [
             { key: 'm', label: 'Message', available: controls.canMessage,
               input: () => agentMessage(ctx, agents, record.id, record.runId, readOnly, config) },
@@ -120,9 +122,9 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
             ...jobs ? [{ key: 'j' as const, label: 'Jobs', run: run('jobs') }] : [],
             { key: 'c', label: 'Model / thinking', available: () => !readOnly, run: run('model') },
             { key: 'b', label: 'Background', available: () => !readOnly && agents.manager.canSendToBackground(record.id, record.runId), run: run('background') },
-            { label: pending ? 'Cancel queued' : 'Stop subtree', key: 'x', confirm: true, available: controls.canStop, run: run('stop') },
-            { label: 'Cleanup jobs', key: 'x', confirm: true,
-              available: () => !readOnly && !active(record.state) && Boolean(jobs?.viewer.jobs.createdBy([record.runId], jobActive).length), run: run('stop') },
+            { label: record.state === 'queued' ? 'Cancel queued' : 'Stop subtree', key: 'x', confirm: true, target, available: controls.canStop, run: controls.stop },
+            { label: 'Cleanup jobs', key: 'x', confirm: true, target,
+              available: () => !readOnly && !controls.busy() && !active(record.state) && Boolean(jobs?.viewer.jobs.createdBy([record.runId], jobActive).length), run: controls.stop },
           ];
         },
       });

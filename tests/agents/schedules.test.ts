@@ -136,6 +136,7 @@ test('native schedule registration validates combinations, offers value-based ca
       });
     const ctx = { ...h.ctx, ui: { ...h.ctx.ui, custom, confirm: async (_title: string, details: string) => { confirmed = details; return true; } } } as ExtensionCommandContext;
     await command.handler('schedules', ctx);
+    await until(() => h.notices.some(notice => notice.text === `Cancelled: ${names[1]}`));
     assert.match(confirmed, new RegExp(second.id));
     const path = schedulePath(h.root, h.ctx.sessionManager.getSessionId());
     assert.deepEqual((await new ScheduleStore(path).snapshot()).jobs.map(job => job.id), [first.id]);

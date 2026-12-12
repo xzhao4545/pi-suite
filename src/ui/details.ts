@@ -2,7 +2,7 @@ import { getMarkdownTheme, type ExtensionContext, type KeybindingsManager, type 
 import { Container, Key, Markdown, Text, VStack, matchesKey, type Component, type TUI } from '@earendil-works/pi-tui';
 import type { Dock } from './dock.ts';
 import { ScrollView } from './scroll.ts';
-import { ActionBar, keyHelp, type DetailAction } from './actions.ts';
+import { ActionBar, keyHelp, type DetailAction, type PendingActions } from './actions.ts';
 export type { DetailAction } from './actions.ts';
 import { readerHeading, keyHint, separator } from './browser-chrome.ts';
 import { InlineInput } from './inline-input.ts';
@@ -18,6 +18,7 @@ export interface DetailOptions {
   bottom?: (width: number) => string[];
   /** One live status row under the content, above the metadata, e.g. the Working indicator. A blank row separates it from the content. */
   status?: (width: number) => string | undefined;
+  pending?: PendingActions;
   navigation?: ViewerNavigation;
   keys?: KeybindingsManager;
 }
@@ -27,6 +28,7 @@ export class DetailsView extends Container {
   focused = true;
   readonly capturesViewportInput = true;
   readonly reader: ScrollView;
+  private offPending?: () => void;
   private bar: ActionBar;
   private composer: InlineInput;
   private doubleLeft = new DoubleLeft();
@@ -37,6 +39,7 @@ export class DetailsView extends Container {
     this.reader = reader ?? new ScrollView(content);
     this.reader.onScroll = this.scrollChanged;
     this.actions = actions;
+    this.offPending = options.pending?.subscribe(() => tui.requestRender());
     this.composer = new InlineInput(() => tui.requestRender(), theme, tui, options.keys);
     this.bar = new ActionBar(() => this.actions, request => this.composer.open(request));
   }
@@ -82,7 +85,7 @@ export class DetailsView extends Container {
   get textInputActive(): boolean { return this.composer.active || this.reader.searching; }
   protected readingChanged(): void {}
   dispose(): void {
-    this.doubleLeft.reset(); this.composer.dispose();
+    this.offPending?.(); this.doubleLeft.reset(); this.composer.dispose();
     // A replacement view can already own the retained reader when an old factory
     // completes. Only its current owner may detach scroll/layout callbacks.
     if (this.reader.onScroll === this.scrollChanged) this.reader.dispose();

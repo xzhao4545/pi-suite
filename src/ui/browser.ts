@@ -5,7 +5,7 @@ import { sanitizeText } from '../runtime/text.ts';
 import { ScrollView } from './scroll.ts';
 import type { Dock } from './dock.ts';
 import { InlineInput } from './inline-input.ts';
-import { ActionBar, type DetailAction } from './actions.ts';
+import { ActionBar, type DetailAction, type PendingActions } from './actions.ts';
 import { commandFrame } from './frame.ts';
 import { openReading, readingRows, readingText, readingWindow } from './reading.ts';
 import { DoubleLeft, type ViewerNavigation } from './viewer/navigation.ts';
@@ -40,6 +40,7 @@ export interface BrowseOptions {
   /** Total before domain filters, when the page exposes a larger scope than items(). */
   total?: () => number;
   controls?: BrowseControl[];
+  pending?: PendingActions;
   subscribe?: (refresh: (defer?: boolean) => void) => () => void;
   ticking?: () => boolean;
   /** Clock-driven sources without a stable row snapshot (e.g. schedules). */
@@ -90,7 +91,7 @@ export class BrowserView extends Container {
     this.update();
     // Lifecycle updates must be visible on the next paint or input. Streaming output
     // only changes live ordering, so it can wait for the existing repaint batch.
-    this.unsubscribe = options.subscribe?.((defer = false) => {
+    const refresh = (defer = false) => {
       if (!defer) this.dirty = true;
       this.refreshTimer ??= setTimeout(() => {
         this.refreshTimer = undefined;
@@ -98,7 +99,9 @@ export class BrowserView extends Container {
         this.deferred = false; tui.requestRender();
       }, 40);
       this.deferred ||= defer;
-    });
+    };
+    const off = options.subscribe?.(refresh), offPending = options.pending?.subscribe(refresh);
+    this.unsubscribe = () => { off?.(); offPending?.(); };
     if (options.ticking) {
       this.clock = setInterval(() => {
         if (!options.ticking!()) return;

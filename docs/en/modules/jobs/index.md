@@ -98,7 +98,7 @@ The job viewer shows the command and the live output together. Opening a job fro
 | `s` | Switch stream: stdout, stderr, input, events; for a PTY, the screen and its logs. |
 | `[` / `]` / `f` | Load the previous or next 64 KiB of the log, or jump to the latest output and follow it. |
 | `i` | Take over input of a running PTY (see [Terminal view](cli-and-hands-free.md#terminal-view)). |
-| `x` twice | Stop the job. |
+| `x` twice | Stop the job. You can inspect details or exit while cleanup continues. |
 | Delete twice | Delete a settled job's record, logs and screen snapshot. Only offered when cleanup is confirmed and this Pi process can control the record; read-only history cannot be deleted. |
 
 Leaving the viewer never stops the job. Settled-job notifications wait until you close it.

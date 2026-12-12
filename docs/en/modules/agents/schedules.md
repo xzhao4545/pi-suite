@@ -29,6 +29,6 @@ Schedules belong to the main session and are stored in `<agentDir>/pi-suite/agen
 
 ## Managing schedules
 
-`/subagents schedules` lists the session's schedules with their rule, next run, last status, run count and last agent. Enter opens the details, and **x Cancel schedule** removes a schedule after confirmation. Cancelling only prevents future firings; stop a run that already started with `agent_stop`.
+`/subagents schedules` lists the session's schedules with their rule, next run, last status, run count and last agent. Enter opens the details, and **x Cancel schedule** removes a schedule after confirmation. You can switch pages or exit while the change is saved. Cancelling only prevents future firings; stop a run that already started with `agent_stop`.
 
 Extensions can listen for `subagents:scheduler_ready` and `subagents:scheduled` events (`added`, `removed`, `fired`, `error`).

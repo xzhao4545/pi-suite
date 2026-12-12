@@ -2,6 +2,7 @@
 import { getAgentDir, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { SuiteConfig } from '../../../runtime/config.ts';
 import type { Dock } from '../../../ui/dock.ts';
+import { pendingActions, type DetailAction } from '../../../ui/actions.ts';
 import { DetailsView, showDetails } from '../../../ui/details.ts';
 import { openReading } from '../../../ui/reading.ts';
 import { selectValue } from '../../../ui/select.ts';
@@ -21,21 +22,23 @@ import { ViewerNavigation } from '../../../ui/viewer/navigation.ts';
 import { browse, browseState, type BrowsePage, type BrowseState } from '../../../ui/browser.ts';
 
 type Deps = {workflows: WorkflowsModule; agents: AgentsModule; dock: Dock; config: () => SuiteConfig; jobs?: AgentJobViewer};
-const workflowControls = (task: OwnedWorkflowTask) => [
-  {key: 'p' as const, label: 'Pause', available: () => workflowActive(task) && task.status !== 'paused'},
-  {key: 'p' as const, label: 'Resume', available: () => task.status === 'paused'},
-  {key: 'x' as const, label: 'Stop', confirm: true, available: () => workflowActive(task)},
-  {key: 'r' as const, label: 'Replay journal', available: () => !workflowActive(task) && Boolean(task.journalPath)},
-];
-async function controlWorkflow(action: string, ctx: ExtensionContext, deps: Deps, task: OwnedWorkflowTask, navigation: ViewerNavigation): Promise<void> {
-  const manager = deps.workflows.manager;
-  if (action === 'Pause') { if (await manager.pause(task.id)) ctx.ui.notify('Workflow paused.'); }
-  else if (action === 'Resume') await manager.resume(task.id);
-  else if (action === 'Stop') await manager.stop(task.id);
-  else if (action === 'Replay journal') {
-    const replay = await deps.workflows.admit().start({scriptPath: task.scriptPath, args: task.args, resumeFromRunId: task.id}, deps.agents.scope(ctx), deps.config());
-    await showWorkflow(ctx, deps, replay, navigation);
-  }
+function workflowControls(ctx: ExtensionContext, deps: Deps, task: OwnedWorkflowTask, replay: () => void): DetailAction[] {
+  const manager = deps.workflows.manager, pending = pendingActions(manager), {ui} = ctx;
+  const idle = () => !pending.current(task.id);
+  const controllable = () => idle() && workflowActive(task) && !task.abortController.signal.aborted;
+  return [
+    {key: 'p', label: 'Pause', available: () => controllable() && task.status === 'running',
+      run: () => pending.run(task.id, 'pausing', async () => { if (await manager.pause(task.id)) ui.notify('Workflow paused.'); }, ui)},
+    {key: 'p', label: 'Resume', available: () => controllable() && task.status === 'paused',
+      run: () => pending.run(task.id, 'resuming', () => manager.resume(task.id), ui)},
+    {key: 'x', label: 'Stop', confirm: true, available: controllable,
+      run: () => pending.run(task.id, 'stopping', () => manager.stop(task.id), ui)},
+    {key: 'r', label: 'Replay journal', available: () => idle() && !workflowActive(task) && Boolean(task.journalPath), run: replay},
+  ];
+}
+async function replayWorkflow(ctx: ExtensionContext, deps: Deps, task: OwnedWorkflowTask, navigation: ViewerNavigation): Promise<void> {
+  const replay = await deps.workflows.admit().start({scriptPath: task.scriptPath, args: task.args, resumeFromRunId: task.id}, deps.agents.scope(ctx), deps.config());
+  await showWorkflow(ctx, deps, replay, navigation);
 }
 export async function showWorkflow(ctx: ExtensionContext, deps: Deps, task: OwnedWorkflowTask, navigation = new ViewerNavigation()): Promise<void> {
   let reader: ScrollView | undefined, selectedAgent: string | undefined;
@@ -47,13 +50,11 @@ export async function showWorkflow(ctx: ExtensionContext, deps: Deps, task: Owne
       await openReading<void>(ctx, (tui, theme, keys, done) => {
         // A workflow may settle while this detail remains open. Keep availability live,
         // so completion exposes replay and removes controls without a close/reopen cycle.
-        const actions = [
-          {key: 'enter' as const, label: 'Open children / gates'},
-          ...workflowControls(task),
-        ];
         const progress = content ??= new WorkflowProgress(task, true, theme);
-        const view = new DetailsView(tui, () => `Subagents ▸ Workflow · ${workflowSummary(task)}`, progress, done,
-          actions.map(item => ({...item, run: () => { action = item.label; done(); }})), reader, theme, {navigation, keys});
+        const view = new DetailsView(tui, () => `Subagents ▸ Workflow · ${workflowSummary(task)}`, progress, done, [
+          {key: 'enter', label: 'Open children / gates', run: () => { action = 'children'; done(); }},
+          ...workflowControls(ctx, deps, task, () => { action = 'replay'; done(); }),
+        ], reader, theme, {navigation, keys, pending: pendingActions(deps.workflows.manager)});
         view.reader.setContent(progress); reader = view.reader;
         const off = deps.workflows.subscribeDisplay(id => { if (id === undefined || id === task.id) { progress.invalidate(); tui.requestRender(); } });
         const timer = setInterval(() => { if (workflowActive(task)) tui.requestRender(); }, 1000); timer.unref();
@@ -61,11 +62,10 @@ export async function showWorkflow(ctx: ExtensionContext, deps: Deps, task: Owne
         return Object.assign(view, {dispose() { dispose(); off(); clearInterval(timer); }});
       });
     } finally { deps.dock.setDetail(false); }
-    // Close the detail frame before async actions, then reuse its reader so returning
-    // from a child transcript or control keeps the same search and scroll position.
+    // Only a nested reader or selector needs a focus handoff.
     if (!action || navigation.closed) return;
     const manager = deps.workflows.manager;
-    if (workflowControls(task).some(control => control.label === action)) await controlWorkflow(action, ctx, deps, task, navigation);
+    if (action === 'replay') await replayWorkflow(ctx, deps, task, navigation);
     else {
       const rows = collapse(task.workflowProgress).agents;
       selectedAgent = await selectValue(ctx, 'Workflow children', rows.map(row => ({value: String(row.index),
@@ -108,6 +108,7 @@ export async function showWorkflows(ctx: ExtensionContext, deps: Deps, page: Wor
         items: () => [{value: 'runs', label: 'Runs'}, {value: 'saved', label: 'Saved'}],
         select: (value, done) => { const previous = states[Number(saved)]; saved = value === 'saved'; page.saved = saved;
           states[Number(saved)].focus = previous.focus; changed = true; done(); } }],
+      pending: saved ? undefined : pendingActions(deps.workflows.manager),
       subscribe: refresh => saved ? () => {} : deps.workflows.subscribeDisplay(() => refresh()), refreshOnTick: true, ticking: () => !saved && deps.workflows.hasActive(),
       items: () => saved ? names.map(name => ({value: name, label: name, details: () => {
         const source = sources.get(name)!;
@@ -118,7 +119,7 @@ export async function showWorkflows(ctx: ExtensionContext, deps: Deps, page: Wor
         const run = (label: string) => () => { action = label; done(item.value); };
         if (saved) return [{key: 'n', label: 'Start', run: run('Start')}];
         const task = deps.workflows.manager.get(item.value);
-        return workflowControls(task).map(control => ({...control, run: run(control.label)}));
+        return workflowControls(ctx, deps, task, run('Replay journal'));
       },
     });
     if (changed) continue;
@@ -126,7 +127,7 @@ export async function showWorkflows(ctx: ExtensionContext, deps: Deps, page: Wor
     if (!saved) {
       const task = deps.workflows.manager.get(selected);
       if (action === 'Open workflow') await showWorkflow(ctx, deps, task, navigation);
-      else await controlWorkflow(action, ctx, deps, task, navigation);
+      else await replayWorkflow(ctx, deps, task, navigation);
       continue;
     }
     const source = readSavedWorkflow(selected, ctx.cwd, resources);

@@ -13,7 +13,8 @@ import { formatDuration, elapsedMs } from './progress/index.ts';
 
 export function workflowSummary(task: OwnedWorkflowTask, modelFacing = false): string {
   const elapsed = elapsedMs(task, Date.now());
-  return `${task.id} ${task.status} · ${sanitizeText(task.workflowName ?? task.id).replace(/[\r\n\t]/g, ' ')} · ${task.doneCount}/${task.agentCount} agents · ${modelFacing ? `${(elapsed / 1000).toFixed(1)}s` : formatDuration(elapsed)}`;
+  const state = !modelFacing && workflowActive(task) && task.abortController.signal.aborted ? 'stopping' : task.status;
+  return `${task.id} ${state} · ${sanitizeText(task.workflowName ?? task.id).replace(/[\r\n\t]/g, ' ')} · ${task.doneCount}/${task.agentCount} agents · ${modelFacing ? `${(elapsed / 1000).toFixed(1)}s` : formatDuration(elapsed)}`;
 }
 function resultBody(task: OwnedWorkflowTask): string {
   return `${workflowResultText(task).slice(0, 1000)}\nread: read({"path":${JSON.stringify(task.resultPath)}})`;

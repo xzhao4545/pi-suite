@@ -7,7 +7,7 @@ import { readingRows, readingText, readingWindow } from '../../ui/reading.ts';
 import { commandComponent } from '../../ui/rendering/command.ts';
 import { DoubleLeft, type ViewerNavigation } from '../../ui/viewer/navigation.ts';
 import { TerminalView, type TerminalExit, type TerminalSource, type TerminalKeys } from '../../ui/terminal.ts';
-import type { DetailAction } from '../../ui/actions.ts';
+import { pendingActions, type PendingActions, type DetailAction } from '../../ui/actions.ts';
 import { detailsContent, part } from '../../ui/structured-details.ts';
 import type { JobControl } from '../control.ts';
 import type { JobManager } from '../manager.ts';
@@ -19,6 +19,7 @@ import { jobRow } from './metadata.ts';
 
 export interface JobViewOptions {
   job: JobSummary; live: boolean; readonly: boolean; control: JobControl;
+  onError?: (message: string) => void;
   source?: TerminalSource; manager?: JobManager; keys: TerminalKeys; navigation: ViewerNavigation;
 }
 
@@ -38,7 +39,9 @@ export class JobView extends Container {
   private selected: Stream | 'terminal';
   private details?: DetailsView;
   private error?: string;
-  private busy = false;
+  private readonly pending: PendingActions;
+  private readonly offPending: () => void;
+  private get busy(): boolean { return Boolean(this.pending.current(this.job.id)); }
   private closed = false;
   private unsubscribe: () => void;
   private ticking?: NodeJS.Timeout;
@@ -47,6 +50,8 @@ export class JobView extends Container {
     private options: JobViewOptions, private done: (exit?: TerminalExit) => void) {
     super();
     this.job = options.job;
+    this.pending = pendingActions(options.control);
+    this.offPending = this.pending.subscribe(() => tui.requestRender());
     this.command = new ScrollView(commandComponent(this.job.command, 'bash', theme));
     // Details/Terminal retain their own renderer and footer budgets. A scoped TUI only
     // changes their available row count; rendering, focus and input still belong to Pi.
@@ -90,41 +95,45 @@ export class JobView extends Container {
   private actions(): DetailAction[] { return [
     {key: 'd', label: 'Details', run: () => this.showDetails()},
     {key: 'c', label: 'Command', run: () => { this.expanded = !this.expanded; this.commandFocus = false; if (!this.expanded) this.command.offset = 0; }},
-    {key: 's', label: 'Switch stream', available: () => !this.busy, run: () => this.perform(() => this.switchStream())},
+    {key: 's', label: 'Switch stream', available: () => !this.busy, run: () => this.perform('switching', () => this.switchStream())},
     {key: 'x', label: 'Stop job and children', confirm: true,
       available: () => !this.options.readonly && this.options.live && isActive(this.job) && !this.busy,
-      run: () => this.perform(async () => {
-        const result = await this.options.control.stop(this.job.id, 'user'); this.job = result.job;
+      run: () => this.perform('stopping', async () => {
+        const result = await this.options.control.stop(this.job.id, 'user');
+        if (this.closed) return;
+        this.job = result.job;
         this.error = ['pending', 'unconfirmed'].includes(result.job.cleanup.state)
           ? `Stop ${result.job.state}; cleanup ${result.job.cleanup.state}${result.job.cleanup.error ? `: ${result.job.cleanup.error}` : ''}`
           : `Stop result: ${result.job.state} · cleanup ${result.job.cleanup.state}`;
       })},
     {key: 'delete', label: 'Delete job and logs', confirm: true,
       available: () => !this.options.readonly && !!this.options.control.clear && !isActive(this.job) && !['pending', 'unconfirmed'].includes(this.job.cleanup.state) && !this.busy,
-      run: () => this.perform(async () => {
+      run: () => this.perform('deleting', async () => {
         // Deletion emits a manager change after removing the identity. Release this
         // object's subscribers first so they cannot peek an identity being cleared.
         this.unsubscribe(); for (const view of this.streams.values()) view.deactivate();
         try { await this.options.control.clear!(this.job.id, this.job.workspace); this.finish(); }
         catch (error) {
+          if (this.closed) throw error;
           this.unsubscribe = this.observe();
           if (this.output instanceof JobLogView) this.output.activate();
           throw error;
         }
       })},
   ]; }
-  private perform(action: () => Promise<void>): void {
-    if (this.busy) return;
-    this.busy = true; this.error = undefined;
-    void action().catch(error => { this.error = error instanceof Error ? error.message : String(error); })
-      .finally(() => { this.busy = false; if (!this.closed) this.tui.requestRender(); });
+  private perform(operation: string, action: () => Promise<void>): void {
+    this.error = undefined;
+    this.pending.run(this.job.id, operation, action, message => {
+      if (!this.closed) this.error = message;
+      else this.options.onError?.(message);
+    });
   }
   private async switchStream(): Promise<void> {
     const sources: (Stream | 'terminal')[] = [...this.terminal ? ['terminal' as const] : [], ...streamsOf(this.job)];
     const next = sources[(sources.indexOf(this.selected) + 1) % sources.length];
     if (this.output instanceof JobLogView) this.output.deactivate();
     if (next !== 'terminal') await this.log(next);
-    this.selected = next;
+    if (!this.closed) this.selected = next;
   }
   private bottom(width: number): string[] {
     const source = this.options.source;
@@ -205,7 +214,7 @@ export class JobView extends Container {
   override invalidate(): void { this.command.invalidate(); this.details?.invalidate(); this.terminal?.invalidate(); for (const view of this.streams.values()) view.invalidate(); }
   private finish(exit?: TerminalExit): void { if (this.closed) return; this.closed = true; this.dispose(); this.done(exit); }
   dispose(): void {
-    this.closed = true; this.doubleLeft.reset(); this.command.dispose(); clearInterval(this.ticking); this.unsubscribe();
+    this.closed = true; this.offPending(); this.doubleLeft.reset(); this.command.dispose(); clearInterval(this.ticking); this.unsubscribe();
     this.details?.dispose(); this.terminal?.dispose(); for (const view of this.streams.values()) view.dispose();
   }
 }

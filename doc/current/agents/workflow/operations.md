@@ -40,7 +40,7 @@
 | 动作 | 可用时机 | 行为 |
 | --- | --- | --- |
 | p Pause / Resume | 运行中 / 已暂停 | [暂停或解除暂停](index.md#控制与预算) |
-| x Stop | 运行中或已暂停 | 首次显示 `Press x again to stop`，再按 x 取消 Worker、child 与所属 job 并等待[清理结果](host.md#取消与清理)；按其他键取消确认，Enter 只打开 |
+| x Stop | 运行中或已暂停 | 首次显示 `Press x again to stop`，再按 x 取消 Worker、child 与所属 job，显示 `stopping`，由管理器等待[清理结果](host.md#取消与清理)；按其他键取消确认，Enter 只打开 |
 | r Replay journal | 已结束且有 journal | 用保存的脚本副本和原 `args` 新建运行；见[恢复运行](#恢复运行) |
 | Enter Open children / gates | 总是 | 选择一个 child 行，再选择下表动作 |
 
@@ -51,6 +51,7 @@
 | Skip | 排队或运行中的调用，脚本收到 null |
 | Retry | 运行中的调用：停止当前尝试并重跑，脚本继续等待原调用 |
 
+- 暂停、恢复和停止在当前页执行。等待期间可滚动、返回、切页或操作其他 workflow；退出不会中断清理。
 - 动作随运行状态实时更新：运行结束后 Pause、Resume、Stop 消失，Replay journal 出现，无需重新打开。
 - 在 child Transcript 中，Message 只用于回答当前主会话可见的挂起问题，其他引导与恢复由 workflow 控制；x 两次停止所选 child 及其子树，搜索与输入中的文字按键不触发停止；workflow child 没有 b 转后台。完整阅读键位见 [agents 操作](../operations.md#subagents)。
 

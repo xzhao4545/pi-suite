@@ -68,7 +68,7 @@ journal 记录每一次 `agent()` 调用。恢复时复用开头那些提示与�
 | --- | --- |
 | Enter | 打开运行详情，或已保存 workflow 的源码。 |
 | `p` | 暂停或恢复新 agent 的启动。已在运行的 agent 继续。 |
-| 按两次 `x` | 停止 workflow、其子代理及它们的 job。 |
+| 按两次 `x` | 停止 workflow、其子代理及它们的 job。显示 `stopping` 时可继续浏览或退出，清理会继续。 |
 | `r` | 用相同脚本和 args 重放已结束的运行，复用未改变的前缀。 |
 | `n` | 用 JSON args 启动已保存的 workflow。 |
 

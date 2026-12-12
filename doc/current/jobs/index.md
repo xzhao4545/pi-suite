@@ -328,6 +328,7 @@ Dock、`/jobs` 与 agents 的 Jobs 入口打开同一个查看器（`viewer/comp
 - 初始输出：有终端画面时显示终端，否则 pipe 显示 stdout、PTY 显示 output。
 - 本进程控制的活动 PTY 默认只读浏览，按 `i` 才接管输入。
 - 已结束、跨进程或只读的对象不提供输入和停止，可以读取已有屏幕快照和日志；底栏标注 `read-only object`。
+- 停止、删除和切换输出流按 job ID 互斥。等待期间可以阅读详情或退出，退出不取消已提交的操作。
 - agents 的只读历史隐藏 Input、Stop 和 Delete。退出查看器不停止 job 或其所属 agent，返回时刷新所属列表。
 - 浏览期间持有通知暂缓令牌。
 

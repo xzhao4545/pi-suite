@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Dock } from '../ui/dock.ts';
 import type { InlineRequest } from '../ui/inline-input.ts';
+import { pendingActions } from '../ui/actions.ts';
 import { DetailsView } from '../ui/details.ts';
 import { openReading, withReadingScreen } from '../ui/reading.ts';
 import { Transcript } from '../ui/transcript.ts';
@@ -60,8 +61,17 @@ export async function showAgentJobs(ctx: ExtensionContext, deps: AgentJobViewer,
 }
 
 export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope'>, id: string, runId: () => string, readonly: boolean) {
+  const pending = pendingActions(agents.manager);
   const get = () => agents.manager.get(id, runId());
-  const canStop = () => { const run = get().run; return Boolean(!readonly && run && !run.settled && active(run.record.state) && run.record.state !== 'stopping'); };
+  const busy = () => Boolean(pending.current(runId()));
+  const stop = () => {
+    const target = runId(), {ui} = ctx;
+    pending.run(target, 'stopping', async () => {
+      const outcome = await agents.manager.stop(id, target);
+      ui.notify(`${id} ${outcome.state} · cleanup ${outcome.cleanup}`);
+    }, ui);
+  };
+  const canStop = () => { const run = get().run; return Boolean(!readonly && !busy() && run && !run.settled && active(run.record.state) && run.record.state !== 'stopping'); };
   const canMessage = () => {
     if (readonly) return false;
     const { record, run } = get(), scope = agents.scope(ctx);
@@ -71,7 +81,7 @@ export function agentControls(ctx: ExtensionContext, agents: Pick<AgentsModule, 
     if (!active(run.record.state) || run.record.state === 'queued' || run.record.state === 'stopping') return false;
     return run.question ? agents.manager.questionVisible(record, scope) : agents.manager.visible(record, scope);
   };
-  return { get, canStop, canMessage };
+  return { get, canStop, canMessage, stop, busy, pending };
 }
 
 export function agentMessage(ctx: ExtensionContext, agents: Pick<AgentsModule, 'manager' | 'scope' | 'admitSend'>, id: string, runId: string,
@@ -93,10 +103,6 @@ export async function performAgentAction(action: string, ctx: ExtensionContext, 
   if (action === 'jobs') await showAgentJobs(ctx, jobs!, runId, readonly, navigation);
   else if (action === 'model' && !readonly) await editAgentModel(ctx, agents.manager, id, config(), runId, navigation);
   else if (action === 'background' && !readonly) agents.manager.sendToBackground(id, runId);
-  else if (action === 'stop' && !readonly) {
-    const outcome = await agents.manager.stop(id, runId);
-    ctx.ui.notify(`${id} ${outcome.state} · cleanup ${outcome.cleanup}`);
-  }
 }
 
 export const showAgent = (...args: Parameters<typeof readAgent>): Promise<void> =>
@@ -109,7 +115,7 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
   let release = manager.retain(runId);
   let content: Transcript | undefined, reader: ScrollView | undefined;
   let revision: ReturnType<typeof transcript> = [], transcriptError: string | undefined;
-  const { get, canStop, canMessage } = agentControls(ctx, agents, id, () => runId, readonly);
+  const { get, canStop, canMessage, stop, pending } = agentControls(ctx, agents, id, () => runId, readonly);
   const syncRun = () => {
     if (!follow) return;
     const latest = manager.get(id).record.runId;
@@ -132,7 +138,7 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
   try { for (; !navigation.closed;) {
     syncRun();
     dock.setDetail(true);
-    let action: 'model' | 'stop' | 'jobs' | 'details' | undefined;
+    let action: 'model' | 'jobs' | 'details' | undefined;
     try {
       await openReading<void>(ctx, (tui, theme, keys, done) => {
         const body = content ??= new Transcript(tui, get().record.cwd, name => get().run?.renderers?.get(name) ?? agents.renderer(name), { theme, ...lookup });
@@ -145,8 +151,8 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
           { key: 'j', label: 'Jobs', available: () => jobs !== undefined, run: () => { action = 'jobs'; done(); } },
           { key: 'c', label: 'Model / thinking', available: () => !readonly, run: () => { action = 'model'; done(); } },
           { label: 'Background', key: 'b', available: () => !readonly && agents.manager.canSendToBackground(id, runId), run: () => { agents.manager.sendToBackground(id, runId); } },
-          { label: 'Stop subtree', key: 'x', confirm: true, available: canStop, run: () => { action = 'stop'; done(); } },
-        ], reader, theme, {title: false, navigation, keys,
+          { label: 'Stop subtree', key: 'x', confirm: true, target: () => runId, available: canStop, run: stop },
+        ], reader, theme, {title: false, navigation, keys, pending,
           bottom: width => agentInformation(get().record, Boolean(get().run?.question), readonly, view.reader, width, theme),
           status: () => ['starting', 'running'].includes(get().record.state) ? workingLine(theme) : undefined});
         if (!reader) view.reader.follow();
@@ -178,11 +184,10 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
       });
     } finally { dock.setDetail(false); }
     if (!action || navigation.closed) return;
-    // Close the custom UI before opening an editor or awaiting lifecycle control.
-    // The reader survives the trip and its run stays retained.
+    // Only navigation hands off focus. Keep the reader and its run lease across nested pages.
     try {
       if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}), 'text', navigation);
-      else if (action !== 'stop' || canStop()) await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
+      else await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
   } } finally { unsubscribe(); unsubscribeOutput?.(); release(); }
 }

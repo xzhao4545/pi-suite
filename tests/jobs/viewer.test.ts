@@ -171,6 +171,35 @@ test('same-screen PTY defaults to readonly browsing, resizes only the true scree
   } finally { view?.dispose(); await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
 });
 
+test('Pipe and PTY let Esc leave a slow stop and suppress duplicate requests even after reopening', {timeout: 10000}, async () => {
+  const root = agentDir(), jobs = manager(root);
+  const views: JobView[] = [];
+  try {
+    for (const mode of ['pipe', 'pty'] as const) {
+      const job = await jobs.start({...owner, mode, cwd: root, command: 'read line'}, testShell());
+      const gate = Promise.withResolvers<void>(), errors: string[] = [];
+      let calls = 0, exits = 0;
+      const control = Object.assign(Object.create(jobs), {stop: async () => {
+        calls++; await gate.promise; throw new Error('cleanup failed');
+      }});
+      const open = async () => {
+        const view = new JobView(terminal(40, 120), theme, {} as never, {job, live: true, readonly: false, control, keys,
+          source: jobs.terminal(job.id), navigation: new ViewerNavigation(), onError: message => errors.push(message)}, () => { exits++; });
+        views.push(view); await view.initialize(); view.render(120); return view;
+      };
+      const first = await open();
+      first.handleInput('x'); first.handleInput('x'); first.handleInput('x'); first.handleInput('x');
+      first.handleInput('d'); assert.match(first.render(120).join('\n'), /Job details/);
+      first.handleInput('\x1b'); first.handleInput('\x1b'); assert.equal(exits, 1);
+      const next = await open(); next.handleInput('x'); next.handleInput('x'); assert.equal(calls, 1);
+      gate.resolve(); await until(() => errors.length === 1);
+      assert.deepEqual(errors, ['cleanup failed']);
+      next.handleInput('x'); assert.match(stripVTControlCharacters(next.render(120).join('\n')), /Press x again/);
+      next.handleInput('\x1b'); assert.equal(exits, 2);
+    }
+  } finally { for (const view of views) view.dispose(); await jobs.shutdown(Date.now() + 5000); rmSync(root, {recursive: true, force: true}); }
+});
+
 test('dangerous shortcuts use shared two-step confirmation, report unconfirmed cleanup, and readonly logs hide control', {timeout: 10000}, async () => {
   const root = agentDir(), jobs = manager(root);
   const views: JobView[] = [];

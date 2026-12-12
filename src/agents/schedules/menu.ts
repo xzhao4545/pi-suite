@@ -1,5 +1,6 @@
 // Schedule details/cancellation adapted from pi-subagents 0.23.0 (MIT).
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { pendingActions } from '../../ui/actions.ts';
 import { browse, type BrowsePage } from '../../ui/browser.ts';
 import { showDetails } from '../../ui/details.ts';
 import type { Dock } from '../../ui/dock.ts';
@@ -19,21 +20,24 @@ const details = (job: ScheduledAgent): StructuredDetails => ({rows: [
 ]});
 
 export async function showSchedules(ctx: ExtensionContext, scheduler: AgentScheduler, dock: Dock, page: BrowsePage): Promise<void> {
+  const pending = pendingActions(scheduler), {ui} = ctx;
   for (; !page.navigation?.closed;) {
     let action = 'details';
     const id = await browse(ctx, dock, { title: 'Subagents', state: page.state, pages: page.pages, navigation: page.navigation,
       selection: item => { const job = scheduler.list().find(job => job.id === item.value)!; return {name: job.name, id: job.id}; },
-      refreshOnTick: true, ticking: () => scheduler.list().some(job => job.enabled || job.lastStatus === 'running'),
+      pending, refreshOnTick: true, ticking: () => scheduler.list().some(job => job.enabled || job.lastStatus === 'running'),
       items: () => scheduler.list().map(job => ({ value: job.id, status: job.lastStatus, label: `${job.name} · ${job.schedule}`, description: job.request.type,
         search: `${job.id} ${job.name} ${job.schedule} ${job.request.type} ${job.request.prompt}`, details: () => details(job) })),
-      actions: (item, done) => [{ key: 'x', label: 'Cancel schedule', run: () => { action = 'cancel'; done(item.value); } }],
+      actions: (item, done) => [{ key: 'x', label: 'Cancel schedule', available: () => !pending.current(item.value), run: () => { action = 'cancel'; done(item.value); } }],
     });
     if (id === undefined || page.navigation?.closed) return;
     const job = scheduler.list().find(job => job.id === id);
     if (!job) continue;
     if (action === 'details') await showDetails(ctx, dock, job.name, details(job), 'text', page.navigation);
     else if (await ctx.ui.confirm(`Cancel "${job.name}"?`, plainDetailLines(details(job)).join('\n'))) {
-      await scheduler.remove(job.id); ctx.ui.notify(`Cancelled: ${job.name}`);
+      pending.run(job.id, 'cancelling', async () => {
+        await scheduler.remove(job.id); ui.notify(`Cancelled: ${job.name}`);
+      }, ui);
     }
   }
 }

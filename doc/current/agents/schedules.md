@@ -50,7 +50,7 @@ new 和 fork 使用各自的调度文件；resume 和 reload 恢复当前会话�
 
 1. 在 `/subagents` 切换到 Schedules，或直接运行 `/subagents schedules`。按名称、ID、时间规则、类型或 prompt 筛选；右侧显示时间、类型、完整 prompt、状态、次数和最近 agent。
 2. 按 Enter 打开详情。返回列表时按 ID 保留选择、筛选和阅读位置；空列表也可切换页面。
-3. 按 `x` 选择 **Cancel schedule**，确认后按 ID 删除条目。名称截断或终端宽度不影响删除对象。删除只取消后续触发；停止已经启动的 child 用 `agent_stop`。
+3. 按 `x` 选择 **Cancel schedule**，确认后按 ID 删除条目。保存期间可切页或退出，完成后通知。名称截断或终端宽度不影响删除对象。删除只取消后续触发；停止已经启动的 child 用 `agent_stop`。
 
 设 `agents.scheduling=false` 后 `/reload` 生效：计时器停用，`schedule` 参数和 Schedules 入口隐藏，文件保留。嵌套 child 的 `agent_start` 没有 `schedule` 参数。
 
