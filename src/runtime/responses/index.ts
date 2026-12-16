@@ -6,7 +6,7 @@ export const RECOVERY_ENTRY = 'pi-suite:responses-isolation';
 type Isolation = { version: 2; scope: string; ids: string[]; ciphers: string[] };
 type IsolationSets = { ids: Set<string>; ciphers: Set<string> };
 type Request = ReplayReferences & { generation: number; binding: Binding; scope: string; leaf: string | null; signal?: AbortSignal };
-type Failure = { request: Request; entryId: string; error: string };
+type Failure = { request: Request; entryId: string; match: NonNullable<ReturnType<typeof resourceMismatch>> };
 
 /** Per-session request projection only; native retries/backoff and their budgets belong to Pi.
  * The append-only branch record stores IDs, cipher hashes and a hashed endpoint scope, never payload/auth.
@@ -74,16 +74,18 @@ export class ResponsesRecovery {
     if (sourceIndex < 0 || request.leaf !== null && leafIndex < 0 || sourceIndex <= leafIndex ||
         branch.slice(leafIndex + 1, sourceIndex).some(entry => entry.type === 'message' && entry.message.role === 'assistant')) return;
     if (message.stopReason === 'error' && !message.content.length && message.errorMessage) {
-      this.failure = { request, entryId: source.id, error: message.errorMessage };
+      const match = resourceMismatch(message.errorMessage, request);
+      if (match) this.failure = { request, entryId: source.id, match };
     }
   }
+
+  get hasRepair(): boolean { return this.failure !== undefined; }
 
   beforeSettle(event: AgentBeforeSettleEvent): BoundaryResult | undefined {
     const failure = this.failure;
     if (!failure || event.outcome !== 'error' || failure.request.signal?.aborted || !this.binding.isCurrent(failure.request.binding) ||
         failure.request.generation !== this.request?.generation) return;
-    const match = resourceMismatch(failure.error, failure.request);
-    if (!match) return;
+    const { match } = failure;
     const source = event.context.contextEntries.find(entry => entry.sourceEntry.id === failure.entryId);
     if (!source) return; // Compaction/another projection removed the source from this boundary.
     const visible = source.messages.length;

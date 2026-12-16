@@ -41,7 +41,7 @@
 | `startup` | Pi 冷启动时目标未完成 | 保持暂停，需要 `/goal resume` |
 | `historical_stop`、`permission` | 从旧版本记录导入 | 保持暂停，需要 `/goal resume` |
 | `blocked` | `goal_blocked` | 恢复自动续跑 |
-| `request_failed` | 宿主重试耗尽后最终请求失败 | 恢复自动续跑 |
+| `request_failed` | 原生重试与[补充重试](../runtime/index.md#模型请求补充重试)均未继续，最终请求失败 | 恢复自动续跑 |
 | `no_tools`、`repeated_tools` | [自动停跑](context.md#自动停跑) | 恢复自动续跑，停跑计数清零 |
 | `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | 恢复自动续跑；`/goal edit <文本>` 同样恢复 |
 | `compaction_failed` | 压缩被取消或失败 | 恢复自动续跑 |
@@ -69,7 +69,7 @@
 | 事件 | 处理 |
 | --- | --- |
 | 一轮正常结束，目标未完成 | 安排下一轮继续 |
-| `agent_end` 后宿主重试 | 进入 `waiting_host`，等最终结算，不另外安排继续 |
+| `agent_end` 后原生或补充重试 | 进入 `waiting_host`，等最终结算，不另外安排继续 |
 | 重试耗尽，最终请求失败 | 在 `agent_settled` 时暂停为 `request_failed`，保存最终错误；`agent_before_settle` 只进入 `waiting_host` |
 | 手动或自动压缩成功 | `active` 目标继续：原本在等待的保持等待，否则安排下一轮（`willRetry` 时由宿主重试）；暂停的目标保持暂停 |
 | 压缩取消或失败 | 暂停为 `compaction_failed`，保留错误 |

@@ -18,7 +18,7 @@
 
 1. 当前模型使用 `openai-responses`，最终请求的 `model` 匹配。请求、失败消息、当前会话绑定与分支必须对应。
 2. 请求可独立重放。`store: true`、`previous_response_id`、`item_reference`、服务端 `compaction`、未知项或缺少非空 `encrypted_content` 的 reasoning 都不符合条件。
-3. assistant 以错误结束，且没有正文或工具调用。已有内容的失败不重放，以免重复产生副作用。
+3. assistant 以错误结束，且没有正文或工具调用。已有内容的失败不触发历史修复；不修改历史的[模型请求补充重试](index.md#模型请求补充重试)由独立开关控制。
 4. 错误属于以下两类之一：
    - ID 类：明确指向历史项的所有权、资源或缺失依赖。
    - 密文类：错误表明 reasoning 密文无法验证或解密（`could not be verified`、`could not be decrypted`），且失败请求中至少有一项 reasoning。网关切换上游账号后，旧账号签发的密文在新账号下无法解密，这类报错通常不带 item ID，只带截断的密文片段。错误中出现 `前缀...后缀` 片段（两侧各至少 4 个 base64url 字符）时，请求中必须有密文以该前缀开头、以该后缀结尾，否则判定错误不属于本请求。

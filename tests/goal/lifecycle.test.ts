@@ -67,6 +67,27 @@ test('real host grants completion access on manual or budget pauses and executio
   } finally { await h.dispose(); }
 });
 
+test('ordinary requests back off to the configured cap and Esc cancels a pending fallback', {timeout: 10000}, async () => {
+  const waits: string[] = [];
+  const waiting = Promise.withResolvers<void>();
+  const h = await host({retry: true, ui: ui => ({...ui, setStatus(key, text) {
+    ui.setStatus(key, text);
+    if (key === 'pi-suite:retry' && text) { waits.push(text); if (waits.length === 4) waiting.resolve(); }
+  }})});
+  const error = () => fauxAssistantMessage('', {stopReason: 'error', errorMessage: 'upstream_error: 服务暂时不可用，请联系管理员。'});
+  try {
+    h.services.settingsManager.applyOverrides({retry: {enabled: true, maxRetries: 3, baseDelayMs: 10, maxAgentDelayMs: 30}});
+    h.faux.setResponses([error(), error(), error(), fauxAssistantMessage('ok'), error()]);
+    await h.session.prompt('first');
+    assert.deepEqual(waits, ['Retry 1/3 in 0.01s', 'Retry 2/3 in 0.02s', 'Retry 3/3 in 0.03s']);
+    h.services.settingsManager.applyOverrides({retry: {enabled: true, maxRetries: 1, baseDelayMs: 60000, maxAgentDelayMs: 60000}});
+    const running = h.session.prompt('second');
+    await waiting.promise; await h.session.abort(); await running;
+    assert.equal(h.statuses.get('pi-suite:retry'), undefined);
+    assert.equal(h.faux.state.callCount, 5);
+  } finally { await h.dispose(); }
+});
+
 test("host retry succeeds without suite retry; exhausted retries persist final failure", { timeout: 15000 }, async () => {
   const h = await host({ retry: true });
   try {

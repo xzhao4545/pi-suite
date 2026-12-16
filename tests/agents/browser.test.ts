@@ -197,6 +197,7 @@ test('Runs and Dock represent the latest run, and Message resumes the same agent
     ui: ui => ({...ui, setWidget: (_key, factory) => { if (typeof factory === 'function') dock = factory(tui, ui.theme) as Dock; }})});
   try {
     const manager = agentRuntime().owner;
+    writeFileSync(join(root, 'pi-suite.json'), JSON.stringify({runtime: {fallbackRetry: false}}));
     h.faux.setResponses([fauxAssistantMessage('first result', {stopReason: 'error', errorMessage: 'PROVIDER_REFUSED'}),
       async () => {entered.resolve(); await gate.promise; return fauxAssistantMessage('second result');}]);
     const first = await manager.start({prompt: 'first prompt', name: 'resume probe', background: false}, {ctx}, loadConfig(root));

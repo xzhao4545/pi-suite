@@ -314,6 +314,7 @@ test('individual model switches start at the next SDK request, restore launch ch
 test('failed child resumes after collection with exact settings, tool history and separate run and session statistics', {timeout: 15000}, async () => {
   const h = await setup();
   try {
+    writeFileSync(join(h.root, 'pi-suite.json'), JSON.stringify({runtime: {fallbackRetry: false}}));
     writeFileSync(join(h.root, 'input.txt'), 'PREVIOUS_TOOL_RESULT');
     const explicit = 'suite-model-test/reasoning', plain = 'suite-model-test/plain';
     h.config.agents.types.Explore = {model: plain, thinking: 'off'};
@@ -362,6 +363,7 @@ test('failed child resumes after collection with exact settings, tool history an
 test('Runs picker previews a saved override and applies it to a memory-only continuation', {timeout: 15000}, async () => {
   const h = await setup();
   try {
+    writeFileSync(join(h.root, 'pi-suite.json'), JSON.stringify({runtime: {fallbackRetry: false}}));
     h.config.agents.persistSessions = false;
     h.faux.setResponses([fauxAssistantMessage('partial', {stopReason: 'error', errorMessage: 'PROVIDER_REFUSED'})]);
     const first = await (await h.manager.start({prompt: 'MEMORY_TASK', background: false}, {ctx: h.ctx}, h.config)).done.promise;

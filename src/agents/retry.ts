@@ -11,8 +11,12 @@ export class ModelRequestError extends Error {
   }
 }
 
+export function autoResumeError(error: string): boolean {
+  return RETRY.test(error) && !EXCLUDE.test(error);
+}
+
 export function retryable(error: ModelRequestError): boolean {
-  return error.retry.enabled && RETRY.test(error.requestError) && !EXCLUDE.test(error.requestError);
+  return error.retry.enabled && autoResumeError(error.requestError);
 }
 
 export function retrySuffix(run?: Execution): string | undefined {

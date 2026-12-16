@@ -40,7 +40,7 @@
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -65,6 +65,7 @@
 | --- | --- | --- |
 | `commands.exit` | true | 注册 /exit，见 [设置与退出操作](settings.md) |
 | `modules.ask/tasks/jobs/goal/agents` | true | 模块开关 |
+| `runtime.fallbackRetry` | true | 见 [模型请求补充重试](#模型请求补充重试) |
 | `runtime.openAIResponsesAutoRecovery` | false | 见 [Responses 历史 ID 恢复](responses-recovery.md) |
 | `ui.maxRows` | 12 | 空闲 Dock 最多行数，1–30；询问另用 70% 终端高度上限，见 [统一界面](../ui/index.md#高度与状态) |
 | `ui.highlightBuiltinCommands` | true | 内置 bash/powershell 调用区的命令高亮，见 [设置与退出操作](settings.md) |
@@ -186,6 +187,14 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 旧 owner 带着旧代码的闭包，所以不能直接复用。Jobs 有独立的协议版本与控制桥，见 [jobs](../jobs/index.md#协议升级与控制桥)。
 
+### 模型请求补充重试
+
+`runtime/fallback-retry.ts` 在主会话（含 Goal）和每个 child 内分别计数。`runtime.fallbackRetry` 默认开启，修改后 `/reload` 生效。读取 `pi.getSettings().retry`，用 `SettingsManager` 补齐 Pi 默认值，遵守 `enabled` 和 `maxRetries`。只处理 assistant 的 `stopReason: error`，不按语言、状态码或错误类型补充分类。认证、额度等持久错误也会消耗重试次数。
+
+- `turn_end` 记录失败源 ID，按连续失败次数计算下一次补充重试，成功响应或最终结算清零。原生重试后错误格式改变时，已发生的失败计入补充重试上限。Pi 自行管理原生计数器。
+- `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和等待时间。Pi 原生可重试错误（包括耗尽或取消）、上下文超限、Responses 专项修复、已有待处理输入和普通 child 的[跨运行自动恢复](../agents/runtime.md#网络与上游错误自动恢复)优先。
+- `agent_before_settle` 只在宿主没有继续、没有待处理消息、失败源仍可见时追加 `context_edit`，从模型输入中省略本次失败并请求一次继续。历史保留原始错误，不新增用户消息、不重新执行已有工具调用。Goal 保持同一次运行的权限，最终结算时才按失败暂停。
+
 ### 通知投递
 
 `Notifications`（`runtime/notifications.ts`）汇总 job、agent、workflow 的结果和 Goal 自动续跑消息。只读界面不发送模型 follow-up。
@@ -199,7 +208,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 投递时机：
 
 1. 空闲投递（`flush`）：当前绑定存在、无阻塞令牌、宿主 idle 且没有待处理消息、Goal 允许时，以 followUp 发送一条消息并触发新一轮。
-2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；否则留到下一个边界。
+2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复或补充重试，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；否则留到下一个边界。
 3. `agent_settled`：Goal 确认最终结果后再尝试空闲投递。
 4. 手动压缩和树切换：Pi 1.5.0 在 busy 标记清除前就发出这两个成功事件，所以此时若有待投递消息，每 25 ms 检查一次 idle，绑定变化后停止。
 

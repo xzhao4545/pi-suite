@@ -1,5 +1,6 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { globals as jobGlobals, key as jobKey } from '../jobs/registry.ts';
+import { registerFallbackRetry } from './fallback-retry.ts';
 import { loadConfig } from './config.ts';
 import { SessionBinding } from './binding.ts';
 import { Notifications } from './notifications.ts';
@@ -228,8 +229,10 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
       if (agents) pi.events.emit('subagents:disposed', {});
     });
   });
+  // Register after Goal so the backoff is waiting time, not active execution.
+  const retry = config.runtime.fallbackRetry ? registerFallbackRetry(pi, recovery) : undefined;
   pi.on("agent_before_settle", async event => {
-    const repair = recovery?.beforeSettle(event);
+    const repair = recovery?.beforeSettle(event) ?? retry?.(event);
     const proposed = repair ? { ...event, ...repair } : event;
     await goal?.beforeSettle(proposed);
     return notifications.beforeSettle(proposed) ?? repair;

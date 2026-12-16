@@ -149,7 +149,7 @@ test('agent progress uses all execution roots for active descendant jobs and bou
 });
 
 test('model progress includes parent waiting and failed notification exposes actual SDK usage and error while reading cancels another result', { timeout: 15000 }, async () => {
-  const h = await setup(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const h = await setup({runtime: {fallbackRetry: false}}), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   file(join(h.root, 'input.txt'), 'a successful tool before provider failure');
   let observed = false, failedId = '', cancelledRunId = '';
   h.faux.setResponses(Array(30).fill((async context => {

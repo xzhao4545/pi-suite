@@ -17,6 +17,8 @@ import { AgentsModule } from './index.ts';
 import { registerAgentTools } from './tools.ts';
 import type { AgentManager } from './manager.ts';
 import type { Execution } from './types.ts';
+import { registerFallbackRetry } from '../runtime/fallback-retry.ts';
+import { autoResumeError } from './retry.ts';
 import { loadConfig } from '../runtime/config.ts';
 import { registerSuiteRenderers } from '../runtime/renderers.ts';
 import { publishSessionReferences, registerSessionUse } from '../runtime/cleanup/session-use.ts';
@@ -71,8 +73,11 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
   pi.on('input', event => { if (event.streamingBehavior === 'steer') waits.userSteered(); });
   pi.on('message_start', event => { if (event.message.role === 'user') waits.steeringDelivered(); });
   pi.on('session_tree', (_event, ctx) => { recovery?.reset(ctx); });
+  // Ordinary children already requeue selected failures as new runs. Workflow
+  // children cannot requeue, so keep their retries inside the current run.
+  const retry = config.runtime.fallbackRetry ? registerFallbackRetry(pi, recovery, run.record.workflowId ? undefined : autoResumeError) : undefined;
   pi.on('agent_before_settle', event => {
-    const repair = recovery?.beforeSettle(event);
+    const repair = recovery?.beforeSettle(event) ?? retry?.(event);
     return notices.beforeSettle(repair ? { ...event, ...repair } : event) ?? repair;
   });
   pi.on('agent_settled', () => { recovery?.settled(); waits.steeringDelivered(); notices.flush(); });

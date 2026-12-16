@@ -6,6 +6,7 @@
 
 以下 patched 宿主 UI/入口记录保留迁移前开发依赖组合的审计与验收细节，不作为现状或消费者安装证明。U1/T1/M1、净化及三组补丁清理已实施，当前官方未修改 Pi 1.5.0 的加载/运行范围见 [官方 Pi 插件兼容实施](./pi-suite/official-pi-compatibility/index.md)；消费者安装按用户指示 [延期](./pi-suite/official-pi-compatibility/index.md#状态与执行权限)，未实际 npm 发布。
 
+- [模型请求补充重试](./pi-suite/goal/request-retry.md) — 主会话、Goal 和子代理按 Pi 设置补充指数退避重试，默认启用。
 - [Goal 恢复时同步运行权限与模型上下文](./pi-suite/goal/goal-resume-handoff.md) — 显式恢复可接管通知与重试运行；不能接管时保留整批续跑请求。
 - [中止后等待用户与 Goal 等待修正](./pi-suite/goal/wait-and-stop.md) — 中止后所有通知随下一条用户消息送达（子代理提问例外，跨 reload 保持）；`goal_wait` 任一对象结算即恢复；运行中 `/goal resume` 原地升级权限。全量 287/287 与 typecheck 通过。
 - [等待用户与 Goal 控制命令、插入消息](./pi-suite/goal/await-user-control.md) — `/goal <目标>`、恢复工作的 `/goal edit` 解除等待，为续跑中止旧运行不进入等待；运行中送达的用户消息解除等待。全量 289/289 与 typecheck 通过。

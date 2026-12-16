@@ -74,7 +74,7 @@ function goalId(wire: Wire): string {
 }
 
 async function fixture(options: {
-  steps: Step[]; enabled?: boolean; maxRetries?: number; seedFollowup?: Item[];
+  steps: Step[]; enabled?: boolean; fallbackRetry?: boolean; maxRetries?: number; seedFollowup?: Item[];
   unsafe?: Unsafe; coexist?: 'before' | 'after';
 }) {
   const root = mkdtempSync(join(tmpdir(), 'pi-suite-responses-')), user = join(root, 'user');
@@ -82,7 +82,7 @@ async function fixture(options: {
   const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = user;
   writeFileSync(join(user, 'pi-suite.json'), JSON.stringify({modules: {ask: false, tasks: false, jobs: false, agents: false},
-    ...(options.enabled === undefined ? {} : {runtime: {openAIResponsesAutoRecovery: options.enabled}})}));
+    runtime: {openAIResponsesAutoRecovery: options.enabled, fallbackRetry: options.fallbackRetry}}));
   const requests: Wire[] = [], requestGoals: (Goal['status'] | undefined)[] = [], events: AgentSessionEvent[] = [], errors: string[] = [];
   let effects = 0, armed = false, externalRepairs = 0;
   const held = Promise.withResolvers<{wire: Wire; response: ServerResponse}>(), disconnected = Promise.withResolvers<void>();
@@ -329,6 +329,23 @@ test('default-disabled recovery and unsafe partial/reference/stateful requests r
   }
 });
 
+test('fallback retries an unclassified stream failure with the same Goal and tool history, then stops at the limit', {timeout: 20000}, async () => {
+  for (const success of [true, false]) {
+    const final = {status: 403, message: 'Final failure'};
+    const h = await fixture({maxRetries: 2, steps: ['partial', {status: 400, message: '服务暂时不可用'}, success ? 'complete' : final]});
+    try {
+      await h.seed(); await h.run();
+      assert.equal(h.requests.length, 5); assert.equal(h.effects(), 1);
+      assert.deepEqual(h.requests[3], h.requests[2]); assert.deepEqual(h.requests[4], h.requests[2]);
+      assert.deepEqual(h.requestGoals.slice(2), ['active', 'active', 'active']);
+      assert.equal(h.goal()?.status, success ? 'completed' : 'paused');
+      if (!success) assert.match(h.goal()?.error ?? '', /Final failure/);
+      assert.equal(errors(h).length, success ? 2 : 3);
+      assert.equal(h.events.filter(event => event.type === 'auto_retry_start').length, 0);
+    } finally {await h.dispose();}
+  }
+});
+
 test('ordinary API errors and unknown/compaction resources are not admitted for ID repair', {timeout: 30000}, async () => {
   const cases: {error: HttpError; unsafe?: Unsafe}[] = [
     {error: {status: 400, message: 'Invalid schema for function recovery_probe: missing required property'}},
@@ -342,7 +359,7 @@ test('ordinary API errors and unknown/compaction resources are not admitted for 
     ...(['unknown', 'compaction'] as const).map(unsafe => ({unsafe, error: {status: 400, message: mismatch}})),
   ];
   for (const scenario of cases) {
-    const h = await fixture({enabled: true, maxRetries: 2, steps: [scenario.error], unsafe: scenario.unsafe});
+    const h = await fixture({enabled: true, fallbackRetry: false, maxRetries: 2, steps: [scenario.error], unsafe: scenario.unsafe});
     try {
       await h.seed(); await h.run();
       assert.equal(h.requests.length, 3, scenario.error.message); assert.equal(records(h).length, 0);

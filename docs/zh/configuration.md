@@ -41,7 +41,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -85,6 +85,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
+| `runtime.fallbackRetry` | `true` | 对 Pi 未自动重试的模型请求错误补充重试，见 [模型请求重试](#模型请求重试)。 |
 | `runtime.openAIResponsesAutoRecovery` | `false` | 自动从两类 OpenAI Responses 历史错误中恢复，见 [下文](#openai-responses-恢复)。 |
 
 ### ui
@@ -154,6 +155,14 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 按键字段使用 Pi 的按键标识，例如 `ctrl+h`、`alt+x` 或 `shift+tab`。
 
+## 模型请求重试
+
+普通对话、Goal 和子代理默认开启补充重试。Pi 能处理的错误（例如 HTTP 502）由 Pi 重试，次数耗尽后不再追加一轮。对于 Pi 未识别的模型错误，套件不按语言或错误码筛选，因此认证失败、额度不足或参数错误也可能重试。中止、工具报错和上下文压缩不走这条路径。普通子代理已有的[自动恢复](modules/agents/index.md)优先。
+
+补充重试沿用 Pi `settings.json` 中的 `retry` 设置。等待时间从 `baseDelayMs` 开始，每次翻倍，最多等 `maxAgentDelayMs`，最多重试 `maxRetries` 次。`retry.enabled: false` 或 `maxRetries: 0` 也会关闭补充重试。等待时可按 Esc 取消。重试不会重新发送用户消息，Goal 只在最终失败后暂停。
+
+如只想关闭补充重试，在 `/suite` 将 `runtime.fallbackRetry` 设为 `false`，然后执行 `/reload`。
+
 ## OpenAI Responses 恢复
 
 当请求历史是在其他资源或账号下产生的（例如网关在多个上游账号之间切换），OpenAI Responses 端点可能拒绝该请求。将 `runtime.openAIResponsesAutoRecovery` 设为 `true` 后，本套件处理两种情况：
@@ -162,7 +171,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 - **无法解密的加密 reasoning**：最终请求因 reasoning 密文无法验证或解密而失败。如果错误中带有截断的密文片段，它必须与失败请求中的 reasoning 匹配。本套件在重放的历史中移除这些 reasoning 项，移除其余历史项的上游 `id`，并让模型继续。消息、调用 ID 和工具输出保持不变。之后新产生的 reasoning 照常重放。
 - 只针对 `openai-responses` 模型。
 - 只在失败请求的历史可以独立重放时处理。依赖服务端状态的请求（例如带 `previous_response_id`、`item_reference` 项或服务端压缩）不处理。
-- 如果失败的响应已经产生内容或工具调用，则不重试，避免重复副作用。限流、认证错误、额度错误、上下文超限和普通 schema 错误不处理。
+- 如果失败的响应已经产生内容或工具调用，则不修复历史。限流、认证错误、额度错误、上下文超限和普通 schema 错误也不触发历史修复。[模型请求重试](#模型请求重试)是独立机制。
 - 被隔离的 ID 和被移除密文的哈希记录在 `pi-suite:responses-isolation` 会话条目中，另保存 provider、API、模型和 base URL 的哈希，不保存提示文本、密文原文或凭据。原始历史仍保留在磁盘上。
 
 修复之后的重试使用 Pi 自身的重试预算。在请求成功之前，每种修复最多执行一次，因此 ID 修复后紧接着出现的解密错误仍能恢复。

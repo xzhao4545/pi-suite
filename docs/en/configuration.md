@@ -41,7 +41,7 @@ Deleting a main session in `/resume` does not remove separately stored subagent 
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -85,6 +85,7 @@ Deleting a main session in `/resume` does not remove separately stored subagent 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `runtime.fallbackRetry` | `true` | Retry model request errors Pi does not retry automatically. See [Model request retries](#model-request-retries). |
 | `runtime.openAIResponsesAutoRecovery` | `false` | Recover automatically from two kinds of OpenAI Responses history errors; see [below](#openai-responses-recovery). |
 
 ### ui
@@ -154,6 +155,14 @@ A finished, paused or user-waiting goal notifies like a normal reply. Notificati
 
 Key fields use Pi key identifiers such as `ctrl+h`, `alt+x` or `shift+tab`.
 
+## Model request retries
+
+Fallback retries are on by default for ordinary chats, Goal and subagents. Pi handles errors it recognizes, such as HTTP 502. The suite does not start another round after Pi exhausts its retries. For other model errors, the suite does not filter by language or error code, so even authentication, quota and parameter errors may be retried. Aborts, tool failures and context compaction are separate. Ordinary subagents give their existing [automatic recovery](modules/agents/index.md) priority.
+
+Fallback retries use the `retry` settings in Pi's `settings.json`. The delay starts at `baseDelayMs` and doubles up to `maxAgentDelayMs`, with at most `maxRetries` retries. Setting `retry.enabled` to `false` or `maxRetries` to `0` disables fallback retries too. Press Esc to cancel during the wait. Retries do not resend the user message. Goal pauses only on final failure.
+
+To disable only fallback retries, set `runtime.fallbackRetry` to `false` in `/suite`, then run `/reload`.
+
 ## OpenAI Responses recovery
 
 An OpenAI Responses endpoint can reject a request when its history was created under a different resource or account. This happens, for example, when a gateway switches between upstream accounts. With `runtime.openAIResponsesAutoRecovery` set to `true`, the suite handles two cases:
@@ -162,7 +171,7 @@ An OpenAI Responses endpoint can reject a request when its history was created u
 - **Encrypted reasoning that can't be decrypted.** The final request failed because encrypted reasoning content could not be verified or decrypted. If the error quotes a shortened piece of the ciphertext, it must match reasoning in the failed request. The suite drops those reasoning items from the replayed history, removes the upstream `id` from the other items, and asks the model to continue. Messages, call IDs and tool outputs stay intact. New reasoning produced afterwards is replayed as usual.
 - It only acts on an `openai-responses` model.
 - It only acts when the failed request's history can be replayed on its own. Requests that depend on server-side state, such as `previous_response_id`, `item_reference` items or server-side compaction, are left alone.
-- It does not retry when the failed response already produced content or tool calls, so side effects are not repeated. Rate limits, auth errors, quota errors, context overflow and ordinary schema errors are left alone.
+- It does not repair history when the failed response already produced content or tool calls. Rate limits, auth errors, quota errors, context overflow and ordinary schema errors do not trigger history repair either. [Model request retries](#model-request-retries) are separate.
 - It records the isolated IDs and hashes of the dropped ciphertext in a `pi-suite:responses-isolation` session entry, together with a hash of the provider, API, model and base URL. Prompt text, the ciphertext itself and credentials are not stored. The original history stays on disk.
 
 Retries after the repair use Pi's own retry budget. Each kind of repair runs at most once until a request succeeds, so an ID repair followed by a decryption error can still recover.
