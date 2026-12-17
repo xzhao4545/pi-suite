@@ -7,7 +7,7 @@
 Dock 是本套件唯一的常驻组件，位于编辑器上方，按固定顺序最多显示五个分区：Goal、Tasks、Agents、Jobs 和 Workflows。空分区会隐藏。
 
 - **Tasks** 按 ID 顺序显示任务组及其完成数/总数：☐ 待办、⟳ 进行中、⚠ 阻塞、☑ 完成。只展开焦点组：你在 Dock 中选中的组；没有时依次取有进行中任务的组、有阻塞的组、最近更新的组。空闲时优先显示焦点组最近完成的一个子任务、5 个未完成子任务和其他 4 个未完成组的标题。`↑ … N more groups` 和 `↓ … N more groups` 分别表示上方和下方隐藏的组数，组内用 `items` 计数。已完成的组计入最后一行。
-- **Agents** 每个子代理一行：名称（括号内为模型）、状态、运行时间、输入与输出 token、工具调用次数。时间显示为 `45s`、`12m05s`、`3h07m` 或 `2d04h`；token 数显示为 `999`、`1.2k`、`3.4M` 或 `1B`，向下取整。等待回答的子代理显示 `waiting(parent)`；等待从网络错误中自动恢复的子代理显示 `queued · retry N/M`。同一子代理的多次运行共用一行，显示最新的运行。
+- **Agents** 每个子代理一行：名称（括号内为模型）、状态、运行时间、输入与输出 token、工具调用次数。时间显示为 `45s`、`12m05s`、`3h07m` 或 `2d04h`；token 数显示为 `999`、`1.2k`、`3.4M` 或 `1B`，向下取整。等待回答的子代理显示 `waiting(parent)`；等待重试时显示 `running · retry N/M · 4s`，秒数随剩余时间更新。同一子代理的多次运行共用一行，显示最新的运行。
 - **Jobs** 按名称和状态显示活动 job。已结算的 job（包括失败的）会移出 Dock，不等待通知；历史仍可在 `/jobs` 查看。仍在清理，或尚未确认根进程退出的 job，可以继续显示。
 - **Workflows** 显示活动的 workflow 运行。
 
@@ -34,6 +34,7 @@ Dock 是本套件唯一的常驻组件，位于编辑器上方，按固定顺序
 | `/tasks [组 ID]` | 任务浏览器，见 [Tasks](modules/tasks.md#任务浏览器)。 |
 | `/jobs [finished\|all] [workspace]` | job 浏览器，见 [Jobs](modules/jobs/index.md#job-浏览器)。 |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | 子代理浏览器，见 [Agents](modules/agents/index.md#子代理浏览器)。 |
+| `/retry` | 重试当前分支失败或中止的请求，或跳过[补充退避](configuration.md#模型请求重试)。 |
 | `/suite` | 设置，见 [配置](configuration.md#用-suite-编辑)。 |
 | `/suite cleanup` | [隔离确认的孤儿会话数据](configuration.md#清理孤儿会话数据)。 |
 | `/exit` | 清理后退出 Pi，见 [配置](configuration.md#用-exit-退出)。 |

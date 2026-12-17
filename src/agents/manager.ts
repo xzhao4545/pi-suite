@@ -11,7 +11,7 @@ import { resolveType } from './catalog.ts';
 import { launchSettings, parentModelRuntime, resolveSettings } from './models.ts';
 import { hydrate, transcript } from './records.ts';
 import { compareRunRecency } from './run-groups.ts';
-import { ModelRequestError, retryable } from './retry.ts';
+import { retryStatus } from './retry.ts';
 import { AgentHistory } from './history.ts';
 import { answerParent } from './questions.ts';
 import { closeAgent } from './session.ts';
@@ -126,7 +126,7 @@ export class AgentManager {
   }
   view(run: Execution): AgentRecord {
     const state = !run.settled && !active(run.record.state) ? run.controller.signal.aborted ? 'stopping' : 'running' : run.record.state;
-    return { ...run.record, state, elapsedMs: run.startedMonotonic !== undefined && !run.settled
+    return { ...run.record, state, activity: retryStatus(run) ?? run.record.activity, elapsedMs: run.startedMonotonic !== undefined && !run.settled
       ? Math.round(performance.now() - run.startedMonotonic) : run.record.elapsedMs };
   }
   get(id: string, runId?: string): { record: AgentRecord; run?: Execution } {
@@ -313,7 +313,6 @@ export class AgentManager {
       // not block background work. Nested children are uncharged to avoid parent/child deadlock.
       // Timed dispatches bypass saturation but still charge their ordinary pool below.
       const index = this.queue.findIndex(run => {
-        if (run.retry?.timer) return false;
         const pool = this.pool(run);
         return pool === undefined || run.bypassQueue || this.room(pool);
       });
@@ -326,46 +325,13 @@ export class AgentManager {
       void this.launch(run);
     }
   }
-  private canAutoResume(run: Execution): boolean {
-    const parent = run.parent.run;
-    return !run.record.workflowId && !run.controller.signal.aborted && !run.terminated && !run.options.signal?.aborted
-      && !this.closing && !this.isStopping(run.record.id)
-      && (!parent || active(parent.record.state) && !this.closedRuns.has(parent.record.runId));
-  }
-  private queueAutoResume(run: Execution, error: ModelRequestError, attempt: number): void {
-    const { record, parent, config, type, model } = run;
-    const { maxRetries, baseDelayMs, maxAgentDelayMs } = error.retry;
-    const prompt = `The previous request failed with a network or upstream error: ${error.requestError}. Continue the same task from where you stopped. Do not repeat completed steps.`;
-    // The scope, model and task assignment were already admitted. Reusing them avoids I/O
-    // between the failed run settling and its replacement becoming the latest active run.
-    const next = this.createRun(record.id, { ...run.request, prompt }, parent, config,
-      { ...run.options, onSpawned: undefined, onQueued: undefined }, type,
-      { model, modelSource: record.modelSource, thinking: record.thinking, thinkingSource: record.thinkingSource }, record, run);
-    next.record.background = record.background; next.notifyResult = run.notifyResult;
-    next.foreground = run.foreground; next.pendingMessages = run.pendingMessages.splice(0);
-    next.autoResumes = attempt;
-    const retry: NonNullable<Execution['retry']> = { attempt, max: maxRetries };
-    const deadline = performance.now() + Math.min(baseDelayMs * 2 ** (attempt - 1), maxAgentDelayMs);
-    const arm = () => {
-      // Node clamps delays above 2^31-1 to 1ms; keep waiting toward the same deadline.
-      retry.timer = setTimeout(() => {
-        if (performance.now() < deadline) arm();
-        else { retry.timer = undefined; this.drain(); }
-      }, Math.min(2_147_483_647, Math.ceil(deadline - performance.now()))).unref();
-    };
-    next.retry = retry; arm();
-    run.replacement = next; run.consumed = true;
-    this.enqueue(next); this.bindAbort(next);
-  }
   private async launch(run: Execution): Promise<void> {
-    let modelError: ModelRequestError | undefined;
     try {
       await this.execute(run);
       if (run.record.state !== 'limited') run.record.state = run.controller.signal.aborted || run.terminated ? 'stopped' : 'completed';
     } catch (error) {
       run.record.error = error instanceof Error ? error.message : String(error);
       if (run.record.state !== 'limited') run.record.state = run.controller.signal.aborted ? 'stopped' : 'failed';
-      if (error instanceof ModelRequestError && retryable(error)) modelError = error;
     } finally {
       // A settled direct parent cannot leave hidden nested sessions burning tokens.
       this.closedRuns.add(run.record.runId);
@@ -379,30 +345,19 @@ export class AgentManager {
         const outcomes = await Promise.allSettled(cleanup), failed = outcomes.find(outcome => outcome.status === 'rejected');
         if (failed?.status === 'rejected') throw failed.reason;
       } catch (error) {
-        modelError = undefined;
         run.record.error = [run.record.error, `Execution cleanup failed: ${String(error)}`].filter(Boolean).join('; '); run.record.state = 'failed';
-      }
-      const attempt = (run.autoResumes ?? 0) + 1;
-      if (modelError && run.record.state === 'failed' && this.canAutoResume(run) && attempt > modelError.retry.maxRetries && run.autoResumes) {
-        run.record.error += ` · gave up after ${run.autoResumes} automatic resumes`;
       }
       run.record.endedAt = new Date().toISOString(); run.record.elapsedMs = Math.round(performance.now() - run.startedMonotonic!);
       try { await closeAgent(run); }
       catch (error) {
-        modelError = undefined;
         run.record.error = [run.record.error, `Session finalization failed: ${String(error)}`].filter(Boolean).join('; '); run.record.state = 'failed';
       }
       if (run.chargedPool) this.counts[run.chargedPool]--;
       run.settled = true; run.detachAbort?.();
-      // Publish the replacement before done/events/changed can wake the parent or wait.
-      if (modelError && run.record.state === 'failed' && attempt <= modelError.retry.maxRetries && this.canAutoResume(run)) {
-        this.queueAutoResume(run, modelError, attempt);
-      }
-      run.autoResumes = undefined;
       run.startup?.resolve(run.record.error ?? 'Agent stopped before startup. Start it again if the task is still needed.');
       run.done.resolve(this.view(run));
       // Synchronous completion consumers must run before changed() schedules a parent wake.
-      if (!run.replacement) this.event(['failed', 'stopped', 'limited'].includes(run.record.state) ? 'failed' : 'completed', run);
+      this.event(['failed', 'stopped', 'limited'].includes(run.record.state) ? 'failed' : 'completed', run);
       this.changed(); this.drain();
     }
   }
@@ -412,15 +367,14 @@ export class AgentManager {
       throw new ToolError('INVALID_ARGS', 'model and thinking are only for resuming a finished agent. Omit them to answer or steer.', id);
     }
     if (run?.question && this.questionVisible(record, scope)) {
-      const answers = answerParent(run, message); run.autoResumes = undefined;
+      const answers = answerParent(run, message);
       return { action: 'answered' as const, run, answers };
     }
     if (!this.visible(record, scope)) throw new ToolError('NOT_OWNER', `${id} is not a direct child visible in this session. Send from its direct parent on the branch that started it.`, id);
     if (run && !run.settled && !active(run.record.state)) throw new ToolError('NOT_RUNNING', `${id} is still finishing. Wait for it to finish before sending another message.`, id);
     if (record.state === 'stopping') throw new ToolError('NOT_RUNNING', `${id} is stopping. Wait for agent_stop to finish before sending another message.`, id);
     if (run && active(record.state)) {
-      run.autoResumes = undefined;
-      if (!run.session || !run.session.isStreaming) { run.pendingMessages.push(message); this.event('steered', run, { message }); return { action: 'queued' as const, run }; }
+      if (!run.session?.isStreaming) { run.pendingMessages.push(message); this.event('steered', run, { message }); return { action: 'queued' as const, run }; }
       await run.session.steer(message); this.event('steered', run, { message }); return { action: 'steered' as const, run };
     }
     const next = await this.start({ prompt: message, background: record.background, model: settings.model, thinking: settings.thinking }, scope, config, record);
@@ -454,9 +408,7 @@ export class AgentManager {
       requested = true; this.closedRuns.add(target.record.runId);
       const queued = target.record.state === 'queued';
       cancelled.push({target, queued});
-      target.autoResumes = undefined;
       if (queued) {
-        clearTimeout(target.retry?.timer); target.retry = undefined;
         this.queue = this.queue.filter(item => item !== target);
         target.record.state = 'stopped'; target.record.endedAt = new Date().toISOString(); target.record.elapsedMs = 0;
         target.settled = true; target.detachAbort?.(); target.done.resolve(this.view(target));

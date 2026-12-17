@@ -3,6 +3,7 @@ import type { Model } from '@earendil-works/pi-ai';
 import type { AskParams, AskResult, Question } from '../ask/schema.ts';
 import type { TaskStore } from '../tasks/store.ts';
 import type { SuiteConfig } from '../runtime/config.ts';
+import type { Backoff } from '../runtime/retry/index.ts';
 import type { CompiledSchema } from './output/schema.ts';
 import { branchIds } from '../runtime/branch.ts';
 export type ResourceChoice = boolean | string[];
@@ -85,7 +86,5 @@ export interface Execution {
   request: StartAgent; config: SuiteConfig; isolated?: boolean; inheritedContext?: string; bypassQueue?: boolean;
   configCwd: string; configTrusted: boolean; options: StartOptions; startup?: PromiseWithResolvers<string | undefined>; detachAbort?: () => void;
   foreground?: PromiseWithResolvers<undefined>;
-  autoResumes?: number;
-  retry?: { attempt: number; max: number; timer?: NodeJS.Timeout };
-  replacement?: Execution;
+  retry?: Backoff;
 }

@@ -24,7 +24,7 @@ agents 模块运行子代理：同一进程中的 Pi 子会话，各自拥有提
 - **嵌套**：只有类型的 `allowed_subagents` 允许时，子代理才能启动自己的子代理，最多 `agents.maxDepth`（3）层会话。
 - **状态**：`queued`、`starting`、`running`、`waiting`、`stopping`、`completed`、`failed`、`stopped`，以及达到 `maxTurns` 时的 `limited`。
 - **停止**一个运行也会停止其嵌套子代理和它们创建的所有 job，并报告真实的清理结果。
-- **自动恢复**：运行因网络或上游错误（超时、连接错误、过载、429、5xx）失败，且 Pi 的 retry 设置开启时，同一个子代理以新的运行恢复，从中断处继续。额度、计费和授权错误不触发。workflow 子代理不走这一流程。等待期间运行为 `queued` 并显示 `retry N/M`；延迟每次翻倍，不超过 Pi 的上限；次数达到 Pi 的 `retry.maxRetries` 后不再恢复，错误末尾附 `gave up after N automatic resumes`。只有最后一次运行送达结果。停止排队中的重试即取消它。
+- **请求重试**遵守 [Pi 与套件设置](../../configuration.md#模型请求重试)。等待期间保留运行 ID 和并发名额，停止运行即可取消。最终失败时报告一次上游错误。用 `agent_send` 可以在新运行中恢复已结束的子代理。
 
 顶级会话默认保存到磁盘（`agents.persistSessions`）。结束超过 10 分钟的运行，在你关闭其查看器后，内存中的对话记录可能被释放；记录、结果和已保存的会话仍然可用。
 

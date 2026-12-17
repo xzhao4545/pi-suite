@@ -118,13 +118,7 @@ export class AgentScheduler {
         { scheduleId: id, bypassQueue: true, signal: activation.controller.signal });
       await activation.store.setRun(id, occurrence, run.record.id, run.record.runId);
       this.pi.events.emit('subagents:scheduled', { type: 'fired', jobId: id, agentId: run.record.id, name: job.name });
-      let current = run, result = await current.done.promise;
-      // Automatic resumes are runs of this occurrence, not additional dispatches.
-      while (current.replacement) {
-        current = current.replacement;
-        await activation.store.setRun(id, occurrence, current.record.id, current.record.runId);
-        result = await current.done.promise;
-      }
+      const result = await run.done.promise;
       const success = result.state === 'completed';
       await activation.store.finish(id, occurrence, success, result.error ?? (success ? undefined : result.state));
     } catch (error) {

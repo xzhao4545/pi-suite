@@ -16,7 +16,7 @@
 2. 首次 `session_start` 导入 `runtime/suite.ts`，`createSuite` 按该会话的 cwd 读取配置，注册已开启模块的工具、命令和事件处理器，然后返回 `bindSession`。
 3. 之后每次 `session_start`（reload 除外，见下）都等待同一个 `createSuite` 结果，再调用 `bindSession` 重新绑定。
 
-模型工具：ask_user、goal_complete、goal_blocked、goal_wait、task_list、task_get、task_edit、job_start、job_list、job_get、job_read、job_write、job_stop、agent_start、agent_list、agent_get、agent_read、agent_send、agent_stop、agent_workflow 和共享的 wait。命令：/goal、/tasks、/jobs、/subagents、/suite 和 /exit（`commands.exit`，默认开启）。
+模型工具：ask_user、goal_complete、goal_blocked、goal_wait、task_list、task_get、task_edit、job_start、job_list、job_get、job_read、job_write、job_stop、agent_start、agent_list、agent_get、agent_read、agent_send、agent_stop、agent_workflow 和共享的 wait。命令：/goal、/tasks、/jobs、/subagents、/retry、/suite 和 /exit（`commands.exit`，默认开启）。
 
 `runtime/tools.ts` 的 `registerBoundTool` 是所有模块注册工具的入口：
 
@@ -40,7 +40,7 @@
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "retryOnEmptyEnter": false, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -65,6 +65,7 @@
 | --- | --- | --- |
 | `commands.exit` | true | 注册 /exit，见 [设置与退出操作](settings.md) |
 | `modules.ask/tasks/jobs/goal/agents` | true | 模块开关 |
+| `runtime.retryOnEmptyEnter` | false | 空编辑器按 Enter 执行 `/retry`，Dock 选中项和弹窗优先 |
 | `runtime.fallbackRetry` | true | 见 [模型请求补充重试](#模型请求补充重试) |
 | `runtime.openAIResponsesAutoRecovery` | false | 见 [Responses 历史 ID 恢复](responses-recovery.md) |
 | `ui.maxRows` | 12 | 空闲 Dock 最多行数，1–30；询问另用 70% 终端高度上限，见 [统一界面](../ui/index.md#高度与状态) |
@@ -189,11 +190,13 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 ### 模型请求补充重试
 
-`runtime/fallback-retry.ts` 在主会话（含 Goal）和每个 child 内分别计数。`runtime.fallbackRetry` 默认开启，修改后 `/reload` 生效。读取 `pi.getSettings().retry`，用 `SettingsManager` 补齐 Pi 默认值，遵守 `enabled` 和 `maxRetries`。只处理 assistant 的 `stopReason: error`，不按语言、状态码或错误类型补充分类。认证、额度等持久错误也会消耗重试次数。
+`runtime/retry/index.ts` 在主会话（含 Goal）和每个 child 内分别计数。`runtime.fallbackRetry` 默认开启，修改后 `/reload` 生效。读取 `pi.getSettings().retry`，用 `SettingsManager` 补齐 Pi 默认值，遵守 `enabled` 和 `maxRetries`。只处理 assistant 的 `stopReason: error`，不按语言、状态码或错误类型补充分类。认证、额度等持久错误也会消耗重试次数。
 
-- `turn_end` 记录失败源 ID，按连续失败次数计算下一次补充重试，成功响应或最终结算清零。原生重试后错误格式改变时，已发生的失败计入补充重试上限。Pi 自行管理原生计数器。
-- `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和等待时间。Pi 原生可重试错误（包括耗尽或取消）、上下文超限、Responses 专项修复、已有待处理输入和普通 child 的[跨运行自动恢复](../agents/runtime.md#网络与上游错误自动恢复)优先。
+- `turn_end` 记录失败源 ID，按连续失败次数计算下一次补充重试，成功响应、实际送达的 user 消息（`message_end`）或最终结算清零。原生重试后错误格式改变时，已发生的失败计入补充重试上限。Pi 自行管理原生计数器，错误类型交替时总请求次数可能超过 `1 + maxRetries`。
+- `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和倒计时。Pi 原生可重试错误（包括耗尽或取消）、上下文超限、Responses 专项修复和已排队输入优先。steer 或 follow-up 排队后结束补充等待，Esc 或 Goal 中止取消等待。
 - `agent_before_settle` 只在宿主没有继续、没有待处理消息、失败源仍可见时追加 `context_edit`，从模型输入中省略本次失败并请求一次继续。历史保留原始错误，不新增用户消息、不重新执行已有工具调用。Goal 保持同一次运行的权限，最终结算时才按失败暂停。
+
+主会话始终注册 `/retry`（`runtime/retry/command.ts`）。补充退避中立即使用已安排的一次尝试。其他忙碌状态或输入已排队时拒绝启动。空闲时检查当前分支最后一条非系统消息，只有失败或中止的 assistant 才可重试。命令以空内容 `pi-suite:retry-trigger` 发起 custom 轮，解除通知等待，保留暂停目标的状态。`context` 和压缩准备过滤触发消息，`turn_end` 通过 `context_edit` 从模型输入中省略触发消息和对应失败响应。历史 `__retry_trigger` 仅在隐藏且正文为 `Retrying.` 时匹配。原始会话记录保留。
 
 ### 通知投递
 
@@ -208,9 +211,10 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 投递时机：
 
 1. 主会话和子代理的 `turn_end`：响应成功且未中止，工具执行后会自然继续、有排队的用户消息或已有 `continue` 时，将获准投递的通知追加到已有 `entries` 后，不额外请求继续。`tool_execution_end` 记录工具的 `terminate`；所有调用都终止时（如 `goal_wait`）不能仅凭有工具结果就认定会继续。含 Goal 续跑的批次留给结算处理。
-2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复或补充重试，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；否则留到下一个边界。
+2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复或补充重试，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；Suite 已安排修复或补充重试时，普通通知也可以随该请求送达，含 Goal 续跑的批次仍需等待。
 3. 空闲投递（`flush`）：通知入队、解除阻塞和 `agent_settled` 中 Goal 确认最终结果后均尝试投递。当前绑定存在、无阻塞令牌、宿主 idle 且没有待处理消息、Goal 允许时，以 followUp 发送一条消息并触发新一轮。
-4. 手动压缩和树切换：Pi 1.5.0 在 busy 标记清除前就发出这两个成功事件，所以此时若有待投递消息，每 25 ms 检查一次 idle，绑定变化后停止。
+4. 会话绑定时先用 `hold()` 合并各执行模块恢复的结果。请求最终失败时，将当时仍排队的通知标为暂缓，避免空闲投递立即重启失败请求。下一条用户输入、手动重试或新到事件可带走整批通知。
+5. 手动压缩和树切换：Pi 1.5.0 在 busy 标记清除前就发出这两个成功事件，所以此时若有待投递消息，每 25 ms 检查一次 idle，绑定变化后停止。
 
 ### 通知消息格式
 

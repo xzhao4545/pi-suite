@@ -41,7 +41,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "retryOnEmptyEnter": false, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -85,6 +85,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
+| `runtime.retryOnEmptyEnter` | `false` | 在空编辑器中按 Enter 执行 `/retry`。 |
 | `runtime.fallbackRetry` | `true` | 对 Pi 未自动重试的模型请求错误补充重试，见 [模型请求重试](#模型请求重试)。 |
 | `runtime.openAIResponsesAutoRecovery` | `false` | 自动从两类 OpenAI Responses 历史错误中恢复，见 [下文](#openai-responses-恢复)。 |
 
@@ -157,9 +158,13 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 ## 模型请求重试
 
-普通对话、Goal 和子代理默认开启补充重试。Pi 能处理的错误（例如 HTTP 502）由 Pi 重试，次数耗尽后不再追加一轮。对于 Pi 未识别的模型错误，套件不按语言或错误码筛选，因此认证失败、额度不足或参数错误也可能重试。中止、工具报错和上下文压缩不走这条路径。普通子代理已有的[自动恢复](modules/agents/index.md)优先。
+普通对话、Goal 和子代理默认开启补充重试。Pi 能处理的错误（例如 HTTP 502）由 Pi 重试，次数耗尽后不再追加一轮。对于 Pi 未识别的模型错误，套件不按语言或错误码筛选，因此认证失败、额度不足或参数错误也可能重试。中止、工具报错和上下文压缩不走这条路径。普通子代理与 Workflow 子代理都在当前运行内重试。
 
-补充重试沿用 Pi `settings.json` 中的 `retry` 设置。等待时间从 `baseDelayMs` 开始，每次翻倍，最多等 `maxAgentDelayMs`，最多重试 `maxRetries` 次。`retry.enabled: false` 或 `maxRetries: 0` 也会关闭补充重试。等待时可按 Esc 取消。重试不会重新发送用户消息，Goal 只在最终失败后暂停。
+补充重试沿用 Pi `settings.json` 中的 `retry` 设置。等待时间从 `baseDelayMs` 开始，每次翻倍，最多等 `maxAgentDelayMs`，连续失败次数超过 `maxRetries` 时停止补充重试。原生请求失败也计入该次数。错误类型交替时，Pi 可能重新开始原生重试，因此总请求次数可能超过 `1 + maxRetries`。`retry.enabled: false` 或 `maxRetries: 0` 会关闭补充重试。Goal 只在最终失败后暂停。
+
+- 补充退避期间，Esc 取消重试，插话或追加消息会结束等待并交给 Pi 处理。`/retry` 跳过剩余等待，使用已安排的次数。Pi 原生退避由宿主管理。
+- 空闲时，`/retry` 可重试当前分支最后一次失败或中止的请求，即使自动重试已关闭。保留工具结果，不重复发送用户消息。恢复目标自动执行请用 `/goal resume`。
+- `runtime.retryOnEmptyEnter` 默认关闭。启用后，空编辑器中的 Enter 与 `/retry` 等效。Dock 选中项和弹窗仍按原方式处理 Enter。请避免同时加载其他注册 `/retry` 或自动重试相同错误的插件。
 
 如只想关闭补充重试，在 `/suite` 将 `runtime.fallbackRetry` 设为 `false`，然后执行 `/reload`。
 

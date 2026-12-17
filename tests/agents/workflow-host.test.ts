@@ -199,6 +199,7 @@ test('reload/new/resume preserve workflow and queued-agent owners; quit waits fo
     assert.equal(current.session.sessionManager.getBranch().filter(e => e.type === 'custom_message' && JSON.stringify(e.content).includes(task.id)).length, 0);
     await runtime.switchSession(original); await until(() => task.notified); await current.idle();
     assert.strictEqual(workflowRuntime().owner, workflow); assert.equal(task.notified, true);
+    assert.equal(current.faux.state.callCount, 1, 'restored agent and workflow results share a single wake');
     const notices = () => current.session.sessionManager.getBranch().filter(e => e.type === 'custom_message' && JSON.stringify(e.content).includes(task.id));
     assert.equal(notices().length, 1); await current.session.reload(); assert.equal(notices().length, 1);
     current.faux.setResponses([fauxAssistantMessage('long gate')]);

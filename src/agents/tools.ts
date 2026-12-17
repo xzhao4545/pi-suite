@@ -58,10 +58,8 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       if (!_id) { run.notifyResult = true; agents.manager.changed(); }
       if (run.record.background || !_id) return text([summaryLine(agents.manager.view(run)), run.record.error], { agent: agentSummary(agents.manager.view(run)) });
       // Bind Esc only while this tool call is waiting, so an early return leaves the child running.
-      let current = run;
-      const latest = () => { while (current.replacement) current = current.replacement; return current; };
       const abort = () => {
-        const { record } = latest();
+        const { record } = run;
         if (!record.background) void agents.manager.stop(record.id, record.runId);
       };
       const waiter = new AbortController();
@@ -69,24 +67,24 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       const waitSignal = signal ? AbortSignal.any([signal, waiter.signal]) : waiter.signal;
       signal?.addEventListener('abort', abort, { once: true });
       try {
-        if (signal?.aborted) { await agents.manager.stop(run.record.id, latest().record.runId); throw signal.reason; }
+        if (signal?.aborted) { await agents.manager.stop(run.record.id, run.record.runId); throw signal.reason; }
         let waiting;
         do {
           waiting = await Promise.race([waits.wait([run.record.id], 'all', 3600000, waitSignal), foreground.promise]);
           if (!waiting) {
-            const record = agents.manager.view(latest());
+            const record = agents.manager.view(run);
             return text([summaryLine(record), 'Continuing in background; the result will be notified.',
               `read: agent_read({"id":"${record.id}"})`], { agent: agentSummary(record), backgrounded: true });
           }
         }
-        while ((waiting.reason === 'other' || waiting.reason === 'event') && active(latest().record.state));
-        const record = agents.manager.view(latest());
+        while ((waiting.reason === 'other' || waiting.reason === 'event') && active(run.record.state));
+        const record = agents.manager.view(run);
         if (!active(record.state)) agents.consume({ ...agents.settlement(record.id), runId: record.runId });
-        else { latest().notifyResult = true; agents.manager.changed(); }
+        else { run.notifyResult = true; agents.manager.changed(); }
         return text([...waiting.reason !== 'condition' ? [`wait: ${waiting.reason}${waiting.pending.length ? ` · pending ${waiting.pending.join(', ')}` : ''}`] : [],
           ...waiting.results.map(item => item.summary), ...waiting.others.map(item => item.summary)], { agent: agentSummary(record), wait: waiting });
       } finally {
-        latest().foreground = undefined;
+        run.foreground = undefined;
         waiter.abort(new Error('Foreground caller released its wait'));
         signal?.removeEventListener('abort', abort);
       }

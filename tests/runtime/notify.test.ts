@@ -144,7 +144,7 @@ test('the real SDK does not settle or ring between retries; final request failur
   } finally { unsubscribe(); await h.dispose(); }
 });
 
-test('an actual queue delivery during Goal settlement suppresses the intermediate reminder', async t => {
+test('final Goal failure rings once and pending results join the next manual retry', async t => {
   const h = await suiteFixture();
   const beforeSettle = Notifications.prototype.beforeSettle;
   t.mock.method(Notifications.prototype, 'beforeSettle', function (this: Notifications, event: AgentBeforeSettleEvent) {
@@ -159,11 +159,14 @@ test('an actual queue delivery during Goal settlement suppresses the intermediat
     h.input.send(OUT);
     h.faux.setResponses([fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Request failed' }), ctx => {
       assert.match(JSON.stringify(ctx.messages), /Continue after this result/);
-      assert.deepEqual(h.writes, [], 'settled must notice the delivery from Goal’s hold release, not only its own flush');
+      assert.deepEqual(h.writes, [BEL]);
       return fauxAssistantMessage('Continuation finished');
     }]);
     await h.session.prompt('/goal Check delivery before explicit flush'); await h.idle();
-    assert.equal(h.faux.state.callCount, 2); assert.deepEqual(h.writes, [BEL]);
+    assert.equal(h.faux.state.callCount, 1); assert.deepEqual(h.writes, [BEL]);
+    await h.session.prompt('/retry'); await h.idle();
+    assert.equal(h.faux.state.callCount, 2); assert.deepEqual(h.writes, [BEL, BEL]);
+    assert.equal(h.goal()?.status, 'paused');
   } finally { await h.dispose(); }
 });
 

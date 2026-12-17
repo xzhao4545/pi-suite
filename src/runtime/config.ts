@@ -21,6 +21,7 @@ export const configSchema = Type.Object({
     agents: Type.Optional(Type.Boolean()),
   }, { additionalProperties: false })),
   runtime: Type.Optional(Type.Object({
+    retryOnEmptyEnter: Type.Optional(Type.Boolean({ description: "Retry a failed request on Enter in an empty editor." })),
     fallbackRetry: Type.Optional(Type.Boolean({ description: "Retry model errors Pi does not retry." })),
     openAIResponsesAutoRecovery: Type.Optional(Type.Boolean({ description: "Responses history ID recovery." })),
   }, { additionalProperties: false })),
@@ -62,7 +63,7 @@ export type DisplayMode = "status" | "dock" | "hidden";
 export interface SuiteConfig {
   commands: { exit: boolean };
   modules: Record<"ask" | "tasks" | "jobs" | "goal" | "agents", boolean>;
-  runtime: { fallbackRetry: boolean; openAIResponsesAutoRecovery: boolean };
+  runtime: { fallbackRetry: boolean; retryOnEmptyEnter: boolean; openAIResponsesAutoRecovery: boolean };
   ui: { maxRows: number; highlightBuiltinCommands: boolean };
   ask: { timeout: number; historyKey: KeyId };
   goal: { display: DisplayMode };
@@ -79,7 +80,7 @@ export interface SuiteConfig {
 export const defaults: SuiteConfig = {
   commands: { exit: true },
   modules: { ask: true, tasks: true, jobs: true, goal: true, agents: true },
-  runtime: { fallbackRetry: true, openAIResponsesAutoRecovery: false },
+  runtime: { fallbackRetry: true, retryOnEmptyEnter: false, openAIResponsesAutoRecovery: false },
   ui: { maxRows: 12, highlightBuiltinCommands: true }, ask: { timeout: 600000, historyKey: "ctrl+h" },
   goal: { display: "status" }, agents: { display: "status", maxConcurrent: 10, maxConcurrentForeground: 0,
     maxDepth: 3, persistSessions: true, types: {}, mentions: true, scheduling: true, workflows: true },

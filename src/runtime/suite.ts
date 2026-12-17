@@ -1,6 +1,7 @@
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { globals as jobGlobals, key as jobKey } from '../jobs/registry.ts';
-import { registerFallbackRetry } from './fallback-retry.ts';
+import { registerRetry } from './retry/index.ts';
+import { registerRetryCommand, RETRY_TRIGGER } from './retry/command.ts';
 import { loadConfig } from './config.ts';
 import { SessionBinding } from './binding.ts';
 import { Notifications } from './notifications.ts';
@@ -112,7 +113,13 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
 
   // Pi awaits same-extension handlers in registration order. Goal must clear its wait
   // before Notifications checks admission for the user's starting batch.
-  pi.on('before_agent_start', event => notifications.beforeStart(event.messageType === 'user'));
+  pi.on('before_agent_start', event => {
+    if (event.messageType === 'custom' && event.message.customType === RETRY_TRIGGER) {
+      notifications.setAwaitingUser(false);
+      return notifications.beforeStart(true);
+    }
+    return notifications.beforeStart(event.messageType === 'user');
+  });
   // Steer/follow-up can be dropped before delivery. Only an actual user message
   // supersedes the persisted stop, just as it does when binding the branch.
   pi.on('message_end', event => { if (event.message.role === 'user') notifications.userMessage(); });
@@ -177,16 +184,20 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     await rememberLocation(ctx);
     notifier.bind(ctx);
     recovery?.reset(ctx);
-    dock.bind(ctx, config.ui.maxRows);
+    dock.bind(ctx, config.ui.maxRows, config.runtime.retryOnEmptyEnter ? () => emptyEnter(ctx) : undefined);
     status.bind(ctx.ui, { goal: config.goal.display, agents: config.agents.display, jobs: config.jobs.display }, goal !== undefined);
     await goal?.restore(ctx, goalReason);
     await tasks?.bind(ctx, { reason, previousSessionFile });
-    agents?.manager.configure(config); agents?.bind();
-    jobs?.bind();
-    workflows?.bind(); workflowTool?.bind(ctx);
-    await schedules?.bind(); startTool?.refreshSchema(); mentions?.bind(ctx);
-    agentRpc?.bind();
-    notifications.flush();
+    // Restore every producer before the first wake. A delivery callback can
+    // synchronously refresh another producer while the session is still idle.
+    const release = notifications.hold();
+    try {
+      agents?.manager.configure(config); agents?.bind();
+      jobs?.bind();
+      workflows?.bind(); workflowTool?.bind(ctx);
+      await schedules?.bind(); startTool?.refreshSchema(); mentions?.bind(ctx);
+      agentRpc?.bind();
+    } finally { release(); }
   };
   pi.on("session_tree", async (_event, ctx) => { await bindSession(ctx, "resume"); notifications.afterHostOperation(); });
   pi.on("session_shutdown", async event => {
@@ -230,13 +241,14 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     });
   });
   // Register after Goal so the backoff is waiting time, not active execution.
-  const retry = config.runtime.fallbackRetry ? registerFallbackRetry(pi, recovery) : undefined;
+  const retry = registerRetry(pi, config.runtime.fallbackRetry, recovery);
+  const emptyEnter = registerRetryCommand(pi, retry.expedite);
   notifications.registerTurnDelivery();
   pi.on("agent_before_settle", async event => {
-    const repair = recovery?.beforeSettle(event) ?? retry?.(event);
+    const repair = recovery?.beforeSettle(event) ?? retry.beforeSettle(event);
     const proposed = repair ? { ...event, ...repair } : event;
     await goal?.beforeSettle(proposed);
-    return notifications.beforeSettle(proposed) ?? repair;
+    return notifications.beforeSettle(proposed, !!repair) ?? repair;
   });
   pi.on("agent_settled", async (event, ctx) => {
     const captured = binding.current, delivery = notifications.deliverySequence;

@@ -23,7 +23,7 @@ export function agentDetails(record: AgentRecord, permissions?: {readonly: boole
   return {rows: [
     readOnlyBanner ? [part('Read only', 'meta')] : undefined,
     [part(record.name, 'heading')], field('Type:', record.type), field('ID:', part(record.id, 'id')),
-    field('State:', statePart(record.state)), null,
+    field('State:', statePart(record.state)), record.activity ? field('Activity:', record.activity) : undefined, null,
     next ? field('Next request:', next) : undefined, field('Model:', `${record.model} · ${record.thinking}`), null,
     ...(permissions ? [field('Read only:', permissions.readonly), field('Can message:', permissions.canMessage), field('Can stop:', permissions.canStop)] : []),
     record.parentRunId ? field('Parent run:', part(record.parentRunId, 'id')) : undefined, null,

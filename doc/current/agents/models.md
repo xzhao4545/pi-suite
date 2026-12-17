@@ -23,7 +23,7 @@ Read only 记录没有 `c`。每次修改先选模型，再选 thinking；任一
 | 6 | default | `agents.defaultModel` | — |
 | 7 | inherited | 父会话当前模型 | 父会话当前 thinking，没有时为 off |
 
-- 普通 `agent_send`、`@handle` 和查看器恢复使用同一顺序。`launch` 保存首次显式选择的精确模型身份和 SDK 调整前的 thinking。`agent_send` 仅在恢复时接受 model、thinking，指定的字段写入新 run 的 individual，未指定的沿用原覆盖。自动恢复与 workflow 续接的规则见[生效时机](#生效时机)。
+- 普通 `agent_send`、`@handle` 和查看器恢复使用同一顺序。`launch` 保存首次显式选择的精确模型身份和 SDK 调整前的 thinking。`agent_send` 仅在恢复时接受 model、thinking，指定的字段写入新 run 的 individual，未指定的沿用原覆盖。请求重试与 workflow 续接的规则见[生效时机](#生效时机)。
 - 调用参数和 frontmatter 可以写模糊名。先精确匹配 `provider/modelId`，或在不带 `/` 时匹配 model ID；没有精确匹配时才在 model ID 和显示名中做不区分大小写的子串匹配，且结果必须唯一。配置和界面写入的值只按精确身份匹配。
 - 带 provider 前缀的名称只匹配该 provider，不会换成其他 provider 的同名模型。
 - 显式模型不可用或匹配不唯一时报 MODEL_UNAVAILABLE，错误中给出来源字段，例如 `agents.types.Explore.model`。新执行和普通恢复在建立 run 和发送请求前就报错。修正方法：在类型或 individual 配置中选可用模型，或取消覆盖。
@@ -90,7 +90,7 @@ Read only 记录没有 `c`。每次修改先选模型，再选 thinking；任一
 
 - 保存后立即重新加载共享内存配置，并刷新 `@类型` 补全和 workflow 工具中的类型说明，无需 /reload。会话重新绑定时也会重新读取配置，所以外部修改同样生效。
 - 新执行和普通会话恢复读取当前配置。已经启动的执行保留启动时解析的类型、模型与 thinking。普通 child 的配置读取时间见 [执行与记录](runtime.md)。
-- 网络或上游错误[自动恢复](runtime.md#网络与上游错误自动恢复)：使用失败 run 的模型、thinking 和来源。
+- [模型请求重试](runtime.md#模型请求重试)在当前 run 内执行，遵循下一次 SDK 请求的模型选择。
 - 调度：登记时保存显式启动参数；每次触发都是新执行，读取当前类型配置，显式 model/thinking 仍优先。
 - workflow：新 child 读取当前类型配置，显式 model/effort 优先。workflow 的固定 child resume 沿用原 run 的类型、模型、thinking 与结构化 schema。
 - `@类型`：会话克隆使用父模型整理任务，实际 child 经普通启动入口解析类型配置。

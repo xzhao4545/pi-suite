@@ -66,26 +66,43 @@ test('SDK child persists a bounded run leaf, resumes with a fresh run ID and ret
   } finally { await h.cleanup(); }
 });
 
-test('wait stays pending for an automatic resume and returns the final exhausted failure', { timeout: 15000 }, async () => {
+test('wait observes one child run through native retry exhaustion', { timeout: 15000 }, async () => {
   const h = await setup();
   try {
     writeFileSync(join(h.root, 'settings.json'), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 100, maxAgentDelayMs: 100 } }));
-    const error = 'The upstream response was interrupted before completion';
+    const error = '503 service unavailable';
     h.faux.setResponses(Array.from({length: 2}, () => fauxAssistantMessage('', { stopReason: 'error', errorMessage: error })));
     const first = await h.manager.start({ prompt: 'work' }, { ctx: h.ctx }, h.config);
     const waiting = h.session.getToolDefinition('wait')!.execute('retry-wait', { ids: [first.record.id], timeoutMs: 5000 },
       new AbortController().signal, undefined, h.ctx as never);
+    await until(h.manager, () => !!first.retry);
+    assert.equal(first.record.state, 'running');
+    assert.match(h.manager.view(first).activity!, /retry 1\/1/);
     await first.done.promise;
-    const queued = h.manager.get(first.record.id).record;
-    assert.notEqual(queued.runId, first.record.runId);
-    assert.equal(queued.state, 'queued');
     const { results, reason, others } = (await waiting).details as WaitResult;
     assert.equal(reason, 'condition');
     assert.deepEqual(others, []);
-    assert.equal(results[0].runId, queued.runId);
+    assert.equal(results[0].runId, first.record.runId);
     assert.equal(results[0].state, 'failed');
-    assert.match(results[0].summary, / · gave up after 1 automatic resumes$/m);
-    assert.equal(h.manager.get(first.record.id).record.error, `${error} · gave up after 1 automatic resumes`);
+    assert.equal(h.manager.get(first.record.id).record.error, error);
+    assert.equal(h.faux.state.callCount, 2);
+    assert.equal(h.manager.runs.size, 1);
+  } finally { await h.cleanup(); }
+});
+
+test('parent steering interrupts child fallback in place without starting another run', {timeout: 10000}, async () => {
+  const h = await setup();
+  try {
+    writeFileSync(join(h.root, 'settings.json'), JSON.stringify({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 60000 } }));
+    let input = '';
+    h.faux.setResponses([fauxAssistantMessage('', {stopReason: 'error', errorMessage: 'unclassified failure'}),
+      ctx => { input = JSON.stringify(ctx.messages); return fauxAssistantMessage('done'); }]);
+    const run = await h.manager.start({prompt: 'work', background: false}, {ctx: h.ctx}, h.config);
+    await until(h.manager, () => !!run.retry);
+    const sent = await h.manager.send(run.record.id, 'new direction', {ctx: h.ctx}, h.config);
+    assert.equal(sent.action, 'steered'); assert.match((await run.done.promise).result!, /done/);
+    assert.match(input, /new direction/); assert.equal(h.manager.runs.size, 1);
+    assert.equal(h.faux.state.callCount, 2);
   } finally { await h.cleanup(); }
 });
 

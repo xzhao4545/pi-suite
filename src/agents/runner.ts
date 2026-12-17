@@ -11,7 +11,6 @@ import { ToolError } from '../runtime/errors.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import { createChildSession } from './session.ts';
 import { parentModelRuntime } from './models.ts';
-import { ModelRequestError } from './retry.ts';
 
 export async function executeAgent(run: Execution, factory: ExtensionFactory, changed: () => void,
   emitEvent: (kind: AgentEventKind, details?: Record<string, unknown>) => void, outputChanged = changed): Promise<void> {
@@ -87,6 +86,8 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
     if (event.type === 'tool_execution_update') run.liveResults!.set(event.toolCallId, { type: 'message', id: `stream:${event.toolCallId}`, parentId: manager.getLeafId(), timestamp: new Date().toISOString(),
       message: { role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName, ...event.partialResult, isError: false, timestamp: Date.now() } });
     else if (event.type === 'tool_execution_end') run.liveResults!.delete(event.toolCallId);
+    if (event.type === 'auto_retry_start') run.retry = {attempt: event.attempt, max: event.maxAttempts, deadline: performance.now() + event.delayMs};
+    if (event.type === 'auto_retry_end' || event.type === 'turn_start') run.retry = undefined;
     if (event.type === 'turn_start') {
       turns++;
       record.turns = turns; record.activity = 'Generating response';
@@ -129,8 +130,11 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
     if (!run.controller.signal.aborted) {
       record.state = 'running'; emitEvent('started'); changed();
       await prompt(`${run.inheritedContext ?? ''}${record.prompt}`);
-      // Leave unsubmitted messages on the run so its replacement can still deliver them.
-      while (requestError === undefined && !run.controller.signal.aborted && run.pendingMessages.length) await prompt(run.pendingMessages.shift()!);
+      // A queued parent message starts its own request, even after a final failure.
+      while (!run.controller.signal.aborted && run.pendingMessages.length) {
+        requestError = undefined;
+        await prompt(run.pendingMessages.shift()!);
+      }
       // The SDK cannot force a tool call; prompt once more rather than treating prose as structured output.
       if (requestError === undefined && run.options.structuredOutput && !capture.json && !run.controller.signal.aborted) {
         record.structuredRetried = true;
@@ -140,7 +144,7 @@ export async function executeAgent(run: Execution, factory: ExtensionFactory, ch
     const entries = manager.getBranch();
     record.result = resultText(entries); record.endLeafId = manager.getLeafId();
     updateUsage();
-    if (requestError !== undefined) throw new ModelRequestError(requestError, settingsManager.getRetrySettings(), errors);
+    if (requestError !== undefined) throw new Error([...errors, requestError].join('; '));
     if (run.options.structuredOutput && !run.controller.signal.aborted) {
       if (capture.json === undefined) errors.push(capture.lastError ?? 'Agent did not report StructuredOutput. Retry with a task that asks it to call StructuredOutput.');
       else { record.structuredJson = capture.json; record.result = capture.json; }

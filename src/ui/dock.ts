@@ -1,5 +1,5 @@
 import type { Component, TUI } from "@earendil-works/pi-tui";
-import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { dockWindow } from './dock/rows.ts';
 import { executionRow } from './dock/line.ts';
@@ -55,13 +55,13 @@ export class Dock implements Component {
   private active = false;
   private selection?: { sourceId: string; rowId: string; index: number };
 
-  bind(ctx: ExtensionContext, maxRows: number): void {
+  bind(ctx: ExtensionContext, maxRows: number, emptyEnter?: () => boolean): void {
     this.detach();
     this.maxRows = maxRows;
     if (ctx.mode !== "tui") return;
     this.context = ctx;
     ctx.ui.setWidget("pi-suite:dock", (tui, theme) => { this.tui = tui; this.theme = theme; return this; });
-    this.unsubscribe = ctx.ui.onTerminalInput(data => this.handleKey(data, ctx));
+    this.unsubscribe = ctx.ui.onTerminalInput(data => this.handleKey(data, ctx, emptyEnter));
   }
   detach(ctx = this.context): void {
     this.unsubscribe?.(); this.unsubscribe = undefined;
@@ -125,13 +125,15 @@ export class Dock implements Component {
     // The native editor exposes this flag while autocomplete owns its navigation.
     return focused == null || typeof focused.getText === 'function' && typeof focused.setText === 'function' && !focused.capturesViewportInput;
   }
-  private handleKey(data: string, ctx: ExtensionContext): { consume: true } | undefined {
+  private handleKey(data: string, ctx: ExtensionContext, emptyEnter?: () => boolean): { consume: true } | undefined {
     if (this.context !== ctx) return;
-    if (this.ask || this.detail || !this.editorHasFocus() || ctx.ui.getEditorText() !== '' || this.budget() === 0) {
+    if (this.ask || this.detail || !this.editorHasFocus() || ctx.ui.getEditorText() !== '') {
       this.deactivate(); return;
     }
     // Kitty releases also match matchesKey; held-key repeats remain useful navigation.
     if (isKeyRelease(data)) return;
+    if (!this.active && emptyEnter && matchesKey(data, 'enter') && !isKeyRepeat(data) && emptyEnter()) return { consume: true };
+    if (this.budget() === 0) { this.deactivate(); return; }
     const entering = !this.active;
     if (entering && !matchesKey(data, 'left')) return;
     this.active = true;

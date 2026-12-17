@@ -71,7 +71,7 @@ An explicit `provider/modelId` that has no credentials fails with `MODEL_UNAVAIL
 
 A per-agent override applies from that agent's next request, without interrupting the current one. Type defaults apply to runs started afterwards.
 
-**Manually resuming a finished agent** with `agent_send`, `@handle`, or a viewer message starts a new run. Explicit launch choices are retained; unspecified fields use current defaults. Automatic recovery from network errors keeps the failed run's model and thinking.
+**Manually resuming a finished agent** with `agent_send`, `@handle`, or a viewer message starts a new run. Explicit launch choices are retained; unspecified fields use current defaults.
 
 To choose the next model, select the agent's latest writable run in the `/subagents` Runs list. Press `c`, confirm both the model and thinking level, then press `m` to send a message. Esc at either selection cancels the entire edit. The finished run keeps its actual model and shows the next settings under `Next request`. **No override** clears that field's override, restoring the explicit launch choice or defaults.
 

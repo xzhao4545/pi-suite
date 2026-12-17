@@ -11,7 +11,7 @@ import { ViewerNavigation } from '../../ui/viewer/navigation.ts';
 import type { SubagentsDeps } from '../commands.ts';
 import { active, recordWorkspace, type AgentRecord } from '../types.ts';
 import { agentTotals, compareRunRecency, groupAgentRuns } from '../run-groups.ts';
-import { retrySuffix } from '../retry.ts';
+import { retryStatus } from '../retry.ts';
 import { agentDetails } from '../viewer-info.ts';
 import { agentControls, agentMessage, performAgentAction, showAgent } from '../viewer.ts';
 
@@ -48,8 +48,8 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
     };
     const status = (record: AgentRecord) => agents.manager.runs.get(record.runId)?.question ? 'waiting(parent)' : record.state;
     const suffix = (record: AgentRecord) => {
-      const state = status(record), retry = retrySuffix(agents.manager.runs.get(record.runId));
-      const head: DisplayField[] = [{text: state, state}, ...retry ? [{text: retry, tone: 'muted' as const}] : []];
+      const state = status(record), retry = retryStatus(agents.manager.runs.get(record.runId));
+      const head: DisplayField[] = [{text: state, state}, ...retry ? [{text: ` · ${retry}`, tone: 'muted' as const}] : []];
       const full: DisplayField[] = [...head, {text: ` · ${duration(record)}`, tone: 'muted'}];
       return { full, compact: [head] };
     };

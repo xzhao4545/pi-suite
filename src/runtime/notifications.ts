@@ -7,7 +7,7 @@ import type { SessionBinding } from "./binding.ts";
 type Source = "event" | "goal-continuation" | "reminder";
 /** Display only; content remains the model-facing notification protocol. */
 export type NotificationView = { title: string; state?: string; meta?: string[]; body?: string; question?: AgentQuestion };
-type Pending = { text: string; source: Source; delivered?: () => void; view?: NotificationView };
+type Pending = { deferred?: boolean; text: string; source: Source; delivered?: () => void; view?: NotificationView };
 type Segment = { requestId: string; source: Source; view?: NotificationView };
 const AWAIT_USER = 'pi-suite:await-user';
 export type NotificationDetails = { notificationVersion: 1; segments: Segment[] };
@@ -105,6 +105,15 @@ export class Notifications {
   }
 
   registerTurnDelivery(): void {
+    let failed = false;
+    this.pi.on('agent_start', () => { failed = false; });
+    this.pi.on('agent_settled', event => {
+      const active = this.binding.current;
+      if (!active || !failed || event.aborted) return;
+      // Don't let an accumulated batch restart an exhausted request. A fresh
+      // event can still wake the session and take the entire batch with it.
+      this.pending.get(active.sessionId)?.forEach(message => { message.deferred = true; });
+    });
     // Pi omits terminate from persisted tool results. If every call terminated (e.g.
     // goal_wait), there is no natural next request; leave delivery to settlement.
     const terminating = new Set<string>();
@@ -113,24 +122,25 @@ export class Notifications {
       if (event.result?.terminate === true) terminating.add(event.toolCallId);
     });
     this.pi.on('turn_end', (event, ctx) => {
+      failed = event.outcome === 'error';
       const nextRequest = event.continue || ctx.hasPendingMessages() || event.toolResults.some(result => !terminating.has(result.toolCallId));
       if (ctx.signal?.aborted || !nextRequest) return;
       return this.atBoundary(event);
     });
   }
 
-  beforeSettle(event: AgentBeforeSettleEvent): BoundaryResult | undefined {
-    if (event.continue || event.context.pendingMessages.length) return;
-    return this.atBoundary(event);
+  beforeSettle(event: AgentBeforeSettleEvent, retrying = false): BoundaryResult | undefined {
+    if (!retrying && (event.continue || event.context.pendingMessages.length)) return;
+    return this.atBoundary(event, retrying);
   }
 
-  private atBoundary(event: TurnEndEvent | AgentBeforeSettleEvent): BoundaryResult | undefined {
+  private atBoundary(event: TurnEndEvent | AgentBeforeSettleEvent, retrying = false): BoundaryResult | undefined {
     const active = this.binding.current;
-    if (!active || this.blockers.size || event.outcome !== 'completed' || !this.admitted(active.sessionId, true)) return;
+    if (!active || this.blockers.size || (!retrying && event.outcome !== 'completed') || !this.admitted(active.sessionId, true)) return;
     // A Goal continuation needs its own settlement and permission checks. Never
     // acknowledge one just because another tool is about to run.
     const settling = event.type === 'agent_before_settle';
-    if (!settling && [...this.pending.get(active.sessionId)!.values()].some(item => item.source === 'goal-continuation')) return;
+    if ((!settling || retrying) && [...this.pending.get(active.sessionId)!.values()].some(item => item.source === 'goal-continuation')) return;
     return { entries: [...event.entries, { type: 'custom_message', ...this.takeNotice(active.sessionId, true) }],
       ...(settling && { continue: true }) };
   }
@@ -152,7 +162,7 @@ export class Notifications {
   flush(): void {
     const active = this.binding.current;
     if (!active || this.blockers.size || !active.ctx.isIdle() || active.ctx.hasPendingMessages()) return;
-    if (!this.admitted(active.sessionId)) return;
+    if (!this.admitted(active.sessionId) || ![...this.pending.get(active.sessionId)!.values()].some(item => !item.deferred)) return;
     this.pi.sendMessage(this.takeNotice(active.sessionId), { triggerTurn: true, deliverAs: "followUp" });
   }
 }

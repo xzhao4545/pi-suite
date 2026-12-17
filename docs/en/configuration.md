@@ -41,7 +41,7 @@ Deleting a main session in `/resume` does not remove separately stored subagent 
 {
   "commands": { "exit": true },
   "modules": { "ask": true, "tasks": true, "jobs": true, "goal": true, "agents": true },
-  "runtime": { "fallbackRetry": true, "openAIResponsesAutoRecovery": false },
+  "runtime": { "fallbackRetry": true, "retryOnEmptyEnter": false, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
   "goal": { "display": "status" },
@@ -85,6 +85,7 @@ Deleting a main session in `/resume` does not remove separately stored subagent 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `runtime.retryOnEmptyEnter` | `false` | Run `/retry` on Enter in an empty editor. |
 | `runtime.fallbackRetry` | `true` | Retry model request errors Pi does not retry automatically. See [Model request retries](#model-request-retries). |
 | `runtime.openAIResponsesAutoRecovery` | `false` | Recover automatically from two kinds of OpenAI Responses history errors; see [below](#openai-responses-recovery). |
 
@@ -157,9 +158,13 @@ Key fields use Pi key identifiers such as `ctrl+h`, `alt+x` or `shift+tab`.
 
 ## Model request retries
 
-Fallback retries are on by default for ordinary chats, Goal and subagents. Pi handles errors it recognizes, such as HTTP 502. The suite does not start another round after Pi exhausts its retries. For other model errors, the suite does not filter by language or error code, so even authentication, quota and parameter errors may be retried. Aborts, tool failures and context compaction are separate. Ordinary subagents give their existing [automatic recovery](modules/agents/index.md) priority.
+Fallback retries are on by default for ordinary chats, Goal and subagents. Pi handles errors it recognizes, such as HTTP 502. The suite does not start another round after Pi exhausts its retries. For other model errors, the suite does not filter by language or error code, so even authentication, quota and parameter errors may be retried. Aborts, tool failures and context compaction are separate. Ordinary and workflow subagents retry in the current run.
 
-Fallback retries use the `retry` settings in Pi's `settings.json`. The delay starts at `baseDelayMs` and doubles up to `maxAgentDelayMs`, with at most `maxRetries` retries. Setting `retry.enabled` to `false` or `maxRetries` to `0` disables fallback retries too. Press Esc to cancel during the wait. Retries do not resend the user message. Goal pauses only on final failure.
+Fallback retries use the `retry` settings in Pi's `settings.json`. The delay starts at `baseDelayMs` and doubles up to `maxAgentDelayMs`, and fallback retries stop when consecutive failures exceed `maxRetries`. Native failures count toward this limit. When error types alternate, Pi may restart its native retry counter, so the total request count can exceed `1 + maxRetries`. Setting `retry.enabled` to `false` or `maxRetries` to `0` disables fallback retries. Goal pauses only on final failure.
+
+- During fallback backoff, Esc cancels the retry. Steering or sending a follow-up ends the wait and lets Pi handle the input. `/retry` skips the remaining delay using the scheduled attempt. Pi controls native backoff.
+- When idle, `/retry` retries the last failed or interrupted request on the current branch even when automatic retries are disabled. It retains tool results without resending your message. Use `/goal resume` to resume automatic work on a paused goal.
+- `runtime.retryOnEmptyEnter` is off by default. Enable it to use Enter in an empty editor for `/retry`. Dock selections and dialogs keep their usual Enter behavior. Avoid loading another extension that registers `/retry` or retries the same errors.
 
 To disable only fallback retries, set `runtime.fallbackRetry` to `false` in `/suite`, then run `/reload`.
 

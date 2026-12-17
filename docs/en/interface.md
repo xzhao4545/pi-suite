@@ -7,7 +7,7 @@
 The Dock is the suite's only persistent widget. It sits above the editor and shows up to five sections in a fixed order: Goal, Tasks, Agents, Jobs and Workflows. Empty sections are hidden.
 
 - **Tasks** shows task groups in ID order with their done/total count: ☐ todo, ⟳ doing, ⚠ blocked, ☑ done. Only the focus group is expanded: the group you selected in the Dock, otherwise the one with work in progress, then a blocked one, then the most recently updated. When idle, the Dock prioritizes the most recently completed child, 5 unfinished children and the titles of 4 other unfinished groups. `↑ … N more groups` and `↓ … N more groups` count groups hidden above and below. Within a group, the counts use `items`. Finished groups are counted in the last line.
-- **Agents** shows one row per subagent: its name with the model in parentheses, state, run time, input and output tokens, and tool count. Times are shown as `45s`, `12m05s`, `3h07m` or `2d04h`; token counts as `999`, `1.2k`, `3.4M` or `1B`, rounded down. A subagent waiting for an answer shows `waiting(parent)`; one waiting to recover automatically from a network error shows `queued · retry N/M`. Several runs of the same subagent share its row, which follows the latest run.
+- **Agents** shows one row per subagent: its name with the model in parentheses, state, run time, input and output tokens, and tool count. Times are shown as `45s`, `12m05s`, `3h07m` or `2d04h`; token counts as `999`, `1.2k`, `3.4M` or `1B`, rounded down. A subagent waiting for an answer shows `waiting(parent)`; one waiting to retry shows a countdown such as `running · retry N/M · 4s`. Several runs of the same subagent share its row, which follows the latest run.
 - **Jobs** shows active jobs by name and state. Settled jobs, including failures, leave the Dock without waiting for a notification; their history remains in `/jobs`. Jobs still being cleaned up, or whose root process exit is unconfirmed, can remain visible.
 - **Workflows** shows active workflow runs.
 
@@ -34,6 +34,7 @@ Any other key leaves the Dock and goes to the editor. ← is not intercepted whe
 | `/tasks [group ID]` | The task browser; see [Tasks](modules/tasks.md#tasks-browser). |
 | `/jobs [finished\|all] [workspace]` | The job browser; see [Jobs](modules/jobs/index.md#jobs-browser). |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | The subagent browser; see [Agents](modules/agents/index.md#subagents-browser). |
+| `/retry` | Retry a failed or interrupted request on the current branch or skip [fallback backoff](configuration.md#model-request-retries). |
 | `/suite` | Settings; see [Configuration](configuration.md#editing-with-suite). |
 | `/suite cleanup` | [Quarantine verified orphaned session data](configuration.md#cleaning-up-orphaned-session-data). |
 | `/exit` | Quit Pi with cleanup; see [Configuration](configuration.md#shutdown-with-exit). |
