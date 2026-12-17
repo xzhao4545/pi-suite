@@ -69,7 +69,7 @@ Every suite tool renders as one collapsed line in the conversation, for example 
 
 In expanded task results, `task_get` shows task details and `task_edit` shows changed fields. Expanded agent results show schedule fields, each pending question with its options, and each run affected by a stop, where applicable.
 
-Suite notifications (agent results and questions, job results, updates and monitor events, workflow results, schedule failures) show one line per event when collapsed and the event's text when expanded. The cards for job results, updates and monitor events, subagent results, and workflow results list names before IDs. Screens sent from a job terminal show a `Job screen` line with the job name and expand to the screen's rows.
+During a run, routine results, updates and monitor events go to the model silently. Batches with subagent questions, failures, timeouts, stops or limits appear in the conversation, as do notifications that wake an idle session or arrive with your input. Multiple successful results in one batch collapse to a single count. Other events remain separate. Expand to see each event's text in order. The cards for job results, updates and monitor events, subagent results, and workflow results list names before IDs. Screens sent from a job terminal show a `Job screen` line with the job name and expand to the screen's rows.
 
 State icons: ⟳ running, ⧗ queued, ? waiting, ✔ completed, ✘ failed, ⊘ stopped, ⏱ timed out or limited.
 

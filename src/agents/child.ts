@@ -76,6 +76,7 @@ export async function childSuite(pi: ExtensionAPI, run: Execution, manager: Agen
   // Ordinary children already requeue selected failures as new runs. Workflow
   // children cannot requeue, so keep their retries inside the current run.
   const retry = config.runtime.fallbackRetry ? registerFallbackRetry(pi, recovery, run.record.workflowId ? undefined : autoResumeError) : undefined;
+  notices.registerTurnDelivery();
   pi.on('agent_before_settle', event => {
     const repair = recovery?.beforeSettle(event) ?? retry?.(event);
     return notices.beforeSettle(repair ? { ...event, ...repair } : event) ?? repair;

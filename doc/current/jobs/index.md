@@ -261,7 +261,7 @@ PTY 的 output 流在返回前转为可见文本，分页偏移仍指原始字�
 job 结算后，满足下列条件时经共享 Notifications 投递一次结果通知（请求 ID `job:<id>`）：job 属于当前会话、不是 workflow gate，且 anchorEntryId 在当前分支上或为 null。消息发出后持久标记 notified。
 
 - 结果通知包含首行、显示名、outputPreview、error，以及 job_read 入口；completionReason 为 quiet 时说明静默终止不代表任务成功。
-- wait 或 job_stop 已返回的结算会撤销该通知。
+- `wait`、`job_stop` 或 `job_get`（含 `detail:true`）先返回结算结果时撤销该通知。`job_read` 一次读完 PTY output 或 stderr 为空时的全部 stdout，且 job 无额外 error，也会消费当前绑定的待投递结果。列表、搜索、片段、其他流和非本会话的只读查询不消费结果。
 - 运行中止后的等待用户规则对结果、monitor 事件和 hands-free 更新同样生效，见 [通知投递](../runtime/index.md#通知投递)。
 - 解绑会话时撤销本绑定排队的通知；新的绑定重新排队尚未送达的项。
 - 浏览 /jobs 或终端视图期间暂缓通知，关闭后合并送达。

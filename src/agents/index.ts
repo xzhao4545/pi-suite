@@ -205,6 +205,11 @@ export class AgentsModule implements Waitable {
       });
   }
   subscribe(listener: () => void): () => void { return this.manager.subscribe(listener); }
+  /** A workspace lookup can read another parent's run, but only this parent's queued result is ours to consume. */
+  consumeRead(record: AgentRecord): void {
+    const item = { id: record.id, runId: record.runId, state: record.state, summary: summaryLine(record), settled: true };
+    if (!active(record.state) && this.queued.has(this.request(item))) this.consume(item);
+  }
   consume(item: Settlement): void {
     const { run } = this.manager.get(item.id, item.runId);
     if (run) { if (item.question && run.question) run.question.seen = true; else if (item.settled) run.consumed = true; }

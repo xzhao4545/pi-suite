@@ -31,7 +31,7 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
   registerBoundTool(pi, {
     name: 'job_start', ...startRenderers, label: 'Start Job',
     description: 'Start a command as a background job and return at once. mode=pipe (default) records stdout/stderr for builds, tests and batch work; mode=pty runs it in a terminal for REPLs and interactive programs. ' +
-      'The job keeps running across turns, compaction and reload; when it settles one notice is sent to this session. Read output with job_read, send input with job_write, wait with wait. Do not background commands yourself with & or nohup. ' +
+      'The job keeps running across turns, compaction and reload; unread results reach the next tool turn or wake the idle session. Read output with job_read, send input with job_write, wait with wait. Do not background commands yourself with & or nohup. ' +
       'The settlement notice previews the output (head, matching error lines and tail; stderr first when the job failed). Do not pipe commands through head or tail to shorten output: the full log is kept, and job_read reads any part by line, offset or search. ' +
       'monitor wakes you when output matches a trigger (stream: each line; poll-diff: rerun command and compare; file-watch: watch a path, no command); events are read with job_read stream events. ' +
       'handsFree (pty only) sends bounded progress updates; handsFree.mode=dispatch sends only a result and requests termination after startup grace and output silence. A quiet termination ends as stopped and does not prove success. While the user controls the terminal, updates and quiet termination pause. ' +
@@ -106,10 +106,11 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
     parameters: getSchema, prepareArguments: checkedArguments(getSchema, queryHint),
     async execute(_callId, params, _signal, _update, ctx) {
       const { job, live } = await jobs.control().get(params.id, await resolveWorkspace(ctx.cwd));
+      if (live) jobs.consumeRead(job);
       return text([`${summaryLine(job)} · ${displayName(job)}${live ? '' : ' · read-only history'}`,
         ...params.detail ? jobDetail(job, true) : [`command: ${boundedText(job.command, 256)}`,
-          `cleanup: ${job.cleanup.state}${job.cleanup.error ? ` · ${job.cleanup.error}` : ''}${job.taskId ? ` · task ${job.taskId} @ ${job.taskGeneration ?? 'unavailable (legacy link expired)'}` : ''}`, job.error,
-          job.outputPreview ? `output (untrusted data; more with job_read):\n${job.outputPreview}` : undefined],
+          `cleanup: ${job.cleanup.state}${job.cleanup.error ? ` · ${job.cleanup.error}` : ''}${job.taskId ? ` · task ${job.taskId} @ ${job.taskGeneration ?? 'unavailable (legacy link expired)'}` : ''}`, job.error],
+        job.outputPreview ? `output (untrusted data; more with job_read):\n${job.outputPreview}` : undefined,
         !params.detail && Buffer.byteLength(job.command) > 256 ? `full: job_get({"id":"${job.id}","detail":true})` : undefined], { job, live });
     } }, 'initial');
 
@@ -126,11 +127,12 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
     async execute(_callId, params, _signal, _update, ctx) {
       rejectContextWithoutSearch(params);
       const manager = jobs.control();
-      const { job } = await manager.get(params.id, await resolveWorkspace(ctx.cwd));
+      const { job, live } = await manager.get(params.id, await resolveWorkspace(ctx.cwd));
       const page = await readJobLog(manager, job, params.stream as Stream | undefined, { line: params.line, lines: params.lines, offset: params.offset, limitBytes: params.limitBytes, search: params.search, context: params.context });
       const stream = page.stream;
+      const whole = params.search === undefined && !page.truncated && page.offset === 0 && page.nextOffset === page.totalBytes;
       let stderrBytes: number | undefined, stderrNote: string | undefined;
-      if (job.mode === 'pipe' && stream === 'stdout' && params.offset === undefined && params.search === undefined) {
+      if (job.mode === 'pipe' && stream === 'stdout' && (whole || params.offset === undefined && params.search === undefined)) {
         const stderr = await fileSource(manager.logPath(job, 'stderr'));
         const bytes = stderr.size; await stderr.close();
         if (bytes) {
@@ -138,6 +140,8 @@ export function registerJobTools(pi: ExtensionAPI, jobs: JobsModule, viewer: Vie
           stderrNote = `stderr has ${bytes} bytes${job.state === 'failed' ? `: job_read({"id":"${job.id}","stream":"stderr"})` : ''}`;
         }
       }
+      // Reading a slice, a search or just one of two nonempty streams can miss the result.
+      if (live && whole && !job.error && (stream === 'output' || stream === 'stdout' && !stderrBytes)) jobs.consumeRead(job);
       return text([
         `${summaryLine(job)} · ${stream} bytes ${page.offset}-${page.nextOffset} of ${page.totalBytes}${pageNote(page)}`,
         stderrNote, page.text,

@@ -31,6 +31,12 @@ test('notification captions stay on one line per visible segment and expansion s
   assert.deepEqual(lines(message, false), [job, agent]);
   assert.equal(lines(message, false, 18).length, 2);
   assert.deepEqual(lines(message, true), [job, '  first', '  second', agent, '  diagnostic']);
+  assert.ok(Array.isArray(message.content));
+  message.content.push({ type: 'text', text: 'more' });
+  message.details!.segments.push({ requestId: 'job:2', source: 'event', view: { title: 'Job result', state: 'completed', body: 'more' } });
+  assert.deepEqual(lines(message, false), ['  2 results · completed', agent]);
+  assert.equal(lines(message, false, 15).length, 2);
+  assert.deepEqual(lines(message, true), [job, '  first', '  second', agent, '  diagnostic', '  Job result · completed', '  more']);
 });
 
 test('child questions and resolved batch answers replay across notifications, tools and transcripts without wire syntax', async () => {

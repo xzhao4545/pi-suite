@@ -136,6 +136,7 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
         lines.push(jobsUnavailable ? `jobs unavailable: ${jobsUnavailable}` : `jobs: ${created.length} active`,
           ...created.map(job => `${job.id} ${job.state} · cleanup ${job.cleanup.state}${job.cleanup.error ? ` · ${job.cleanup.error}` : ''}`));
       }
+      agents.consumeRead(record);
       return text(lines, { agent: agentSummary(record), totals: params.runId ? undefined : totals, jobs: created, jobsUnavailable, question: run?.question?.params,
         waitingFor: run?.question ? 'parent' : undefined });
     } }, 'initial');
@@ -147,7 +148,9 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       const { record, run } = await agents.manager.lookup(params.id, agents.scope(ctx), config(), params.runId, signal), stream = params.stream ?? (active(record.state) ? 'transcript' : 'result');
       const output = stream === 'transcript' ? transcriptText(transcript(record, run)) : [record.error, record.result].filter(Boolean).join('\n');
       const page = await readBounded(textSource(output), params, sanitizeText);
-      if (!active(record.state)) agents.consume({ id: record.id, runId: record.runId, state: record.state, summary: summaryLine(record), settled: true });
+      // The normal head/keys/tail summary is a result read; a targeted excerpt isn't.
+      if (stream === 'result' && params.search === undefined && page.offset === 0 && page.nextOffset === page.totalBytes &&
+          (!page.truncated || params.limitBytes === undefined)) agents.consumeRead(record);
       return text([`${summaryLine(record)} · ${stream} bytes ${page.offset}-${page.nextOffset} of ${page.totalBytes}${pageNote(page)}`, page.text,
         page.truncated ? `full: agent_read(${JSON.stringify({ id: record.id, runId: record.runId, stream, ...readContinuation(params, 0) })})` : undefined,
         page.endOfStream ? undefined : `more: agent_read(${JSON.stringify({ id: record.id, runId: record.runId, stream, ...readContinuation(params, page.nextOffset) })})`], { ...page, stream, agent: agentSummary(record) });

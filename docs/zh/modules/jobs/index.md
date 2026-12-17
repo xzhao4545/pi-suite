@@ -47,7 +47,7 @@ Pi 重启后从历史加载的 job 没有控制句柄，停止它会返回 `HIST
 
 ## 通知
 
-job 结算后，其结果（附最多 2 KiB 输出预览）按 [通知](../../concepts.md#通知) 的规则向所属会话投递一次。如果 `wait` 或 `job_stop` 先返回了结果，通知会被消费。
+job 结算后，其结果（附最多 2 KiB 输出预览）按 [通知](../../concepts.md#通知) 的规则向所属会话投递一次。如果 `wait`、`job_stop` 或 `job_get` 先返回了结果，通知会被消费。对于没有额外错误信息的 job，`job_read` 一次读完 PTY 的 `output` 或在 `stderr` 为空时读完 `stdout` 也会消费结果。
 
 ## 监视器
 

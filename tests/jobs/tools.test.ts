@@ -4,7 +4,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
 import { host } from "../support/host.ts";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { agentDir } from "../support/jobs.ts";
+import { agentDir, testShell } from "../support/jobs.ts";
+import { acquireRuntime } from '../../src/jobs/runtime.ts';
 
 const TOOLS = ["job_start", "job_list", "job_read", "job_write", "job_stop", "wait"];
 function lastToolText(context: TranscriptContext): string {
@@ -18,6 +19,47 @@ const jobId = (context: TranscriptContext) => {
 };
 const notices = (branch: SessionEntry[], id: string) => branch
   .filter(entry => entry.type === "custom_message" && entry.customType === "pi-suite:notification" && JSON.stringify(entry.content).includes(id));
+
+test('tool turns deliver unread jobs before the next request; only result-bearing reads cancel them', { timeout: 15000 }, async () => {
+  const h = await host({ tools: [...TOOLS, 'job_get'] });
+  try {
+    const cwd = h.services.cwd, runtime = acquireRuntime(cwd);
+    assert.equal(runtime.mode, 'active');
+    const jobs = runtime.manager, ownerSessionId = h.session.sessionManager.getSessionId();
+    const finish = async () => {
+      const job = await jobs.start({ command: 'echo first; echo second', cwd, ownerSessionId, anchorEntryId: null }, testShell());
+      await jobs.wait(job.id); return job.id;
+    };
+    const ids: string[] = [], requests: TranscriptContext[] = [];
+    h.faux.setResponses([
+      async () => { ids.push(await finish()); return fauxAssistantMessage(fauxToolCall('job_list', { state: 'finished' })); },
+      async ctx => { requests.push(ctx); ids.push(await finish()); return fauxAssistantMessage(fauxToolCall('job_get', { id: ids[1], detail: true })); },
+      async ctx => { requests.push(ctx); ids.push(await finish()); return fauxAssistantMessage(fauxToolCall('job_read', { id: ids[2] })); },
+      async ctx => { requests.push(ctx); ids.push(await finish()); return fauxAssistantMessage(fauxToolCall('job_read', { id: ids[3], search: 'first' })); },
+      ctx => { requests.push(ctx); return fauxAssistantMessage('done'); },
+    ]);
+    await h.session.prompt('Continue working'); await h.idle();
+    assert.equal(h.faux.state.callCount, 5, 'no extra settlement request');
+    assert.match(JSON.stringify(requests[0].messages.at(-1)), new RegExp(`Background job result: ${ids[0]}`));
+    assert.match(lastToolText(requests[1]), /output \(untrusted data; more with job_read\)/);
+    assert.match(lastToolText(requests[2]), /first\r?\nsecond/);
+    assert.match(JSON.stringify(requests[3].messages.at(-1)), new RegExp(`Background job result: ${ids[3]}`));
+    const branch = h.session.sessionManager.getBranch();
+    assert.deepEqual(ids.map(id => notices(branch, id).length), [1, 0, 0, 1]);
+    const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let steered = '';
+    h.faux.setResponses([async () => { held.resolve(); await release.promise; return fauxAssistantMessage('first answer'); },
+      ctx => { steered = JSON.stringify(ctx.messages); return fauxAssistantMessage('done'); }]);
+    const run = h.session.prompt('Start first request'); await held.promise;
+    try {
+      const late = await finish();
+      await h.session.prompt('Also check the result', { streamingBehavior: 'steer' });
+      release.resolve(); await run; await h.idle();
+      assert.match(steered, new RegExp(`Background job result: ${late}.*Also check the result`));
+    } finally { release.resolve(); await run; }
+    assert.ok(notices(branch, ids[0]).every(entry => entry.type === 'custom_message' && !entry.display));
+  } finally { await h.dispose(); }
+});
 
 test("wait returns the settlement and consumes it; job_read shows the output", { timeout: 30000 }, async () => {
   let ctx!: ExtensionContext;

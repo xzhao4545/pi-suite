@@ -21,7 +21,17 @@ export const notificationRenderer: MessageRenderer<NotificationDetails> = (messa
     return new Text(sanitizeText(visible.map(({ block }) => block.type === 'text' ? block.text : '').join('\n')), outputPad, 0);
   }
   const body = new Box(outputPad, 0);
+  const completed = expanded ? 0 : visible.filter(({ view }) => view?.state === 'completed').length;
+  let grouped = false;
   for (const { block, view } of visible) {
+    if (completed > 1 && view?.state === 'completed') {
+      if (!grouped) {
+        const summary: ToolLine = { icon: '', title: `${completed} results`, meta: [{ text: 'completed', tone: 'success' }] };
+        body.addChild({ render: width => [toolLine(theme, summary, width)], invalidate() {} });
+        grouped = true;
+      }
+      continue;
+    }
     if (!view) {
       if (block.type === 'text') body.addChild(new Text(sanitizeText(block.text), 0, 0));
       continue;

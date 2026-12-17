@@ -228,7 +228,7 @@ Ctrl+H 或 History 打开历史：上方为当前会话分支的 transcript，�
 ### 配置与通知
 
 - `modules.ask`、`ask.timeout` 和 `ask.historyKey` 在 [`/suite`](../runtime/settings.md#suite) 中设置；`ui.maxRows` 不影响询问高度。
-- 询问期间 job 完成、subagent 问题等通知暂不投递；询问结束并到达可投递边界后，与 goal 继续请求合并为一条消息投递，见 [通知投递](../runtime/index.md#通知投递)。
+- 询问期间 job 完成、subagent 问题等通知暂不投递；询问结束后，下一次工具往返可直接接收合并通知；没有自然继续时由结算或空闲投递处理，见 [通知投递](../runtime/index.md#通知投递)。
 
 ## 工具显示
 

@@ -207,9 +207,9 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 投递时机：
 
-1. 空闲投递（`flush`）：当前绑定存在、无阻塞令牌、宿主 idle 且没有待处理消息、Goal 允许时，以 followUp 发送一条消息并触发新一轮。
+1. 主会话和子代理的 `turn_end`：响应成功且未中止，工具执行后会自然继续、有排队的用户消息或已有 `continue` 时，将获准投递的通知追加到已有 `entries` 后，不额外请求继续。`tool_execution_end` 记录工具的 `terminate`；所有调用都终止时（如 `goal_wait`）不能仅凭有工具结果就认定会继续。含 Goal 续跑的批次留给结算处理。
 2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复或补充重试，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；否则留到下一个边界。
-3. `agent_settled`：Goal 确认最终结果后再尝试空闲投递。
+3. 空闲投递（`flush`）：通知入队、解除阻塞和 `agent_settled` 中 Goal 确认最终结果后均尝试投递。当前绑定存在、无阻塞令牌、宿主 idle 且没有待处理消息、Goal 允许时，以 followUp 发送一条消息并触发新一轮。
 4. 手动压缩和树切换：Pi 1.5.0 在 busy 标记清除前就发出这两个成功事件，所以此时若有待投递消息，每 25 ms 检查一次 idle，绑定变化后停止。
 
 ### 通知消息格式
@@ -222,6 +222,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - 一批中既有真实事件又有 Goal 续跑时，只发送真实事件的正文；Goal 的交付回调仍执行一次。只有 Goal 续跑时消息不显示。
 - 已交付的正文保留在会话中，不通过 context 事件删除旧的 Goal 控制文本；没有 segments 的历史消息不做文本清洗。
 - 显式 `/goal resume` 的显示条目只保存短结果，完整状态看当前 Goal。Goal 的说明文本、续跑规则和五轮自动停跑见 [请求与续跑](../goal/context.md)。
+- `turn_end` 与 `agent_before_settle` 的普通批次只进入模型上下文。含提问、失败、超时、停止或达到限制的批次同时显示；空闲唤醒和随用户输入投递时显示真实事件。
 - Tasks 提醒在自然的 turn_end 以同一格式追加，source 为 reminder，不请求模型继续。
 
 `notification-render.ts` 渲染这类消息：
@@ -229,7 +230,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - segments 缺失、版本不符或数量与文本块不一致时交给 Pi 默认渲染；含非文本块（如图片）时同样交给 Pi，不丢弃图片。
 - Goal 续跑段不显示；全部为续跑时显示空容器。
 - 提问段的 `view.question` 包含提问者名称和规范化题目；按[父级回答](../agents/operations.md#父级回答)展示，`wait` 的 `results` 和 `others` 用 `questionView` 保存同一内容。
-- 其他有 view 的段折叠时占一行：标题、按状态着色的 state 和 meta；展开后在该行下显示 body 字面量。没有 view 的段按清理后的原文显示。
+- 其他有 view 的段折叠时按标题、按状态着色的 state 和 meta 显示。同批多个 `completed` 结果合为一行计数，其他状态仍逐项显示。展开后按原顺序显示各段及其 body 字面量。没有 view 的段按清理后的原文显示。
 
 ### 共享等待
 

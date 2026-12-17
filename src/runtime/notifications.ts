@@ -1,4 +1,4 @@
-import type { AgentBeforeSettleEvent, BeforeAgentStartEventResult, BoundaryResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEvent, BeforeAgentStartEventResult, BoundaryResult, ExtensionAPI, ExtensionContext, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 import type { TextContent } from "@earendil-works/pi-ai";
 import type { AgentQuestion } from '../ask/exchange.ts';
 import type { SessionBinding } from "./binding.ts";
@@ -76,11 +76,12 @@ export class Notifications {
     return { content: visible.map(([, message]) => ({ type: "text", text: message.text })), details: { notificationVersion: 1, segments } };
   }
 
-  private takeNotice(sessionId: string) {
+  private takeNotice(sessionId: string, inRun = false) {
     const message = this.take(sessionId);
     ++this.deliveries;
     return { customType: 'pi-suite:notification', ...message,
-      display: message.details.segments.some(segment => segment.source !== 'goal-continuation') };
+      display: message.details.segments.some(({ source, view }) => source !== 'goal-continuation' &&
+        (!inRun || view?.question || ['failed', 'timed_out', 'stopped', 'limited', 'killed'].includes(view?.state ?? ''))) };
   }
 
   userMessage(): void {
@@ -103,17 +104,35 @@ export class Notifications {
       details: { notificationVersion: 1, segments: [{ requestId, source: 'reminder' }] } satisfies NotificationDetails };
   }
 
+  registerTurnDelivery(): void {
+    // Pi omits terminate from persisted tool results. If every call terminated (e.g.
+    // goal_wait), there is no natural next request; leave delivery to settlement.
+    const terminating = new Set<string>();
+    this.pi.on('turn_start', () => { terminating.clear(); });
+    this.pi.on('tool_execution_end', event => {
+      if (event.result?.terminate === true) terminating.add(event.toolCallId);
+    });
+    this.pi.on('turn_end', (event, ctx) => {
+      const nextRequest = event.continue || ctx.hasPendingMessages() || event.toolResults.some(result => !terminating.has(result.toolCallId));
+      if (ctx.signal?.aborted || !nextRequest) return;
+      return this.atBoundary(event);
+    });
+  }
+
   beforeSettle(event: AgentBeforeSettleEvent): BoundaryResult | undefined {
-    const active = this.binding.current;
-    if (!active || this.blockers.size || event.outcome !== "completed") return;
-    // Existing host/extension work already has a runnable continuation. Leave our batch for
-    // the next boundary instead of adding another request or changing its ordering.
     if (event.continue || event.context.pendingMessages.length) return;
-    if (!this.admitted(active.sessionId, true)) return;
-    const message = this.take(active.sessionId);
-    ++this.deliveries;
-    return { continue: true, entries: [...event.entries, { type: "custom_message", customType: "pi-suite:notification",
-      ...message, display: false }] };
+    return this.atBoundary(event);
+  }
+
+  private atBoundary(event: TurnEndEvent | AgentBeforeSettleEvent): BoundaryResult | undefined {
+    const active = this.binding.current;
+    if (!active || this.blockers.size || event.outcome !== 'completed' || !this.admitted(active.sessionId, true)) return;
+    // A Goal continuation needs its own settlement and permission checks. Never
+    // acknowledge one just because another tool is about to run.
+    const settling = event.type === 'agent_before_settle';
+    if (!settling && [...this.pending.get(active.sessionId)!.values()].some(item => item.source === 'goal-continuation')) return;
+    return { entries: [...event.entries, { type: 'custom_message', ...this.takeNotice(active.sessionId, true) }],
+      ...(settling && { continue: true }) };
   }
 
   afterHostOperation(): void {

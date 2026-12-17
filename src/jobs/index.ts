@@ -288,6 +288,12 @@ export class JobsModule implements Waitable {
     return [...events, ...updates, ...results];
   }
   subscribe(listener: () => void): () => void { return this.control().subscribe(listener); }
+  /** Workspace and child logs are readable without owning their completion notice. */
+  consumeRead(job: JobSummary): void {
+    if (isTerminal(job.state) && this.queued.has(job.id)) {
+      this.consume({ id: job.id, state: job.state, summary: summaryLine(job), settled: true });
+    }
+  }
   /** What wait returned must not wake the model again: a result, monitor events or supervision updates. */
   consume(item: Settlement): void {
     const current = this.binding.current;

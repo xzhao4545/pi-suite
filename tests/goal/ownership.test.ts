@@ -25,7 +25,7 @@ function fixture() {
   const run = async (user = true) => { controller = new AbortController(); await g.beforeStart(user); await g.startRun(ctx); };
   return { g, binding, notifications, ctx, run, statuses, sent, entries, sessionId };
 }
-const event = { outcome: 'completed', continue: false, entries: [], context: { pendingMessages: [] } } as unknown as AgentBeforeSettleEvent;
+const event = { type: 'agent_before_settle', outcome: 'completed', continue: false, entries: [], context: { pendingMessages: [] } } as unknown as AgentBeforeSettleEvent;
 const usage = { message: { role: 'assistant', usage: { totalTokens: 2 } } } as MessageEndEvent;
 
 test('late usage preserves pause/edit; replacement, abort and binding changes reject stale tool ownership', async () => {

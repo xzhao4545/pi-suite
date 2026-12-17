@@ -231,6 +231,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   });
   // Register after Goal so the backoff is waiting time, not active execution.
   const retry = config.runtime.fallbackRetry ? registerFallbackRetry(pi, recovery) : undefined;
+  notifications.registerTurnDelivery();
   pi.on("agent_before_settle", async event => {
     const repair = recovery?.beforeSettle(event) ?? retry?.(event);
     const proposed = repair ? { ...event, ...repair } : event;

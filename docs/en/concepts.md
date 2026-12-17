@@ -40,11 +40,11 @@ Being listed does not mean being controllable. Records owned by other sessions, 
 
 ## Notifications
 
-When a job, subagent or workflow settles, or a subagent asks its parent a question, the suite sends one `pi-suite:notification` message to the owning session. Notifications that have not been delivered yet are merged into a single message and wake the model once.
+When a job, subagent or workflow settles, or a subagent asks its parent a question, the suite sends one `pi-suite:notification` message to the owning session. Pending notifications are merged into one message. During tool use, the next model request after the tools finish includes the batch without interrupting generation or making an extra request. Late arrivals can continue a run as it ends or wake an idle session.
 
 - Delivery waits while an `ask_user` question, a browser or a detail view is open, and resumes when it closes.
 - After you press Esc to interrupt the model, pending and later results stop waking it automatically. They arrive with your next message, including after `/reload` or a restart. A direct subagent's question still wakes the model.
-- If a result is returned by `wait`, `job_stop` or a similar call first, its notification is withdrawn.
+- If `wait`, `job_stop`, `job_get` or `agent_get` returns a final result first, its pending notification is withdrawn. Reading [complete job output](modules/jobs/index.md#notifications) or a subagent's full result or default result summary also consumes it. Lists, searches and partial pages do not.
 - Notifications for a session that is not currently bound are kept until that session is bound again.
 
 ## The `wait` tool

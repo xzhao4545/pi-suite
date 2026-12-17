@@ -47,7 +47,7 @@ A job loaded from history after Pi restarts has no control handle. Stopping it r
 
 ## Notifications
 
-When a job settles, its result (with up to 2 KiB of output preview) is delivered to the owning session once, as described in [Notifications](../../concepts.md#notifications). `wait` and `job_stop` consume the notification if they return the result first.
+When a job settles, its result (with up to 2 KiB of output preview) is delivered to the owning session once, as described in [Notifications](../../concepts.md#notifications). `wait`, `job_stop` and `job_get` consume the pending notification if they return the result first. If the job has no additional error message, `job_read` also consumes it when a single read covers all PTY `output` or all `stdout` with empty `stderr`.
 
 ## Monitors
 

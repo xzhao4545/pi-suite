@@ -33,6 +33,29 @@ function userText(context: TranscriptContext): string {
 }
 const output = (value: { content: { type: string; text?: string }[] }) => value.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
 
+test('a parent sees a completed child on its next tool turn, excluding the run returned by agent_get', { timeout: 15000 }, async () => {
+  const h = await setup(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let readId = '', next: TranscriptContext | undefined;
+  h.faux.setResponses([
+    async () => { entered.resolve(); await release.promise; return fauxAssistantMessage(fauxToolCall('agent_get', { id: readId })); },
+    () => fauxAssistantMessage('first child result'), () => fauxAssistantMessage('second child result'),
+    ctx => { next = ctx; return fauxAssistantMessage(fauxToolCall('agent_list', {})); },
+    () => fauxAssistantMessage('done'),
+  ]);
+  const parent = h.session.prompt('Continue working'); await entered.promise;
+  try {
+    const first = await h.manager.start({ prompt: 'first' }, { ctx: h.ctx }, h.config); await first.done.promise;
+    const second = await h.manager.start({ prompt: 'second' }, { ctx: h.ctx }, h.config); await second.done.promise;
+    readId = second.record.id; release.resolve(); await parent; await h.idle();
+    assert.equal(h.faux.state.callCount, 5);
+    const result = next!.messages.findLast(message => message.role === 'toolResult');
+    assert.match(JSON.stringify(result), /second child result/);
+    assert.match(JSON.stringify(next!.messages.at(-1)), /Agent result: .*first child result/);
+    assert.equal(h.notices().length, 1); assert.ok(!JSON.stringify(h.notices()).includes(second.record.runId));
+    assert.ok(first.consumed && second.consumed);
+  } finally { release.resolve(); await parent; await h.cleanup(); }
+});
+
 test('same-agent unread runs have independent read cancellation and one coalesced notification per execution', { timeout: 15000 }, async () => {
   const h = await setup();
   let entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
@@ -57,6 +80,8 @@ test('same-agent unread runs have independent read cancellation and one coalesce
       return { ...(result.details as { text: string; offset: number; nextOffset: number; totalBytes: number; matches?: number; truncated?: unknown }),
         hint: hint ? JSON.parse(hint[1]) as Record<string, unknown> : undefined };
     };
+    await read({ search: 'middle result' }); await read({ offset: 0, limitBytes: 1024 });
+    assert.equal(second.consumed, false, 'targeted reads leave the result notification pending');
     const summary = await read({});
     assert.ok(summary.truncated); assert.match(summary.text, /HEAD_RUN_TWO/); assert.match(summary.text, /TAIL_RUN_TWO/);
     let offset = 0, joined = '';
@@ -184,11 +209,12 @@ test('nested questions stay with the direct parent for both launch modes and par
       // the parent by its SDK prompt rather than mistaking that question for root input.
       const mode = JSON.stringify(context.messages.filter(message => message.role === 'user')).includes('NESTED_PARENT_BG') ? 'BG' : 'FG';
       if (!result) return fauxAssistantMessage(fauxToolCall('agent_start', { prompt: `NESTED_CHILD_${mode}`, background: mode === 'BG' }));
-      if (result.toolName === 'agent_start') {
-        const id = /agent_[a-f0-9]{8}/.exec(output(result))![0]; children.set(mode, id);
-        if (mode === 'BG' && !JSON.stringify(context.messages).includes('NESTED_SECRET_BG')) {
+      if (result.toolName === 'agent_start' || result.toolName === 'agent_list') {
+        if (result.toolName === 'agent_start') children.set(mode, /agent_[a-f0-9]{8}/.exec(output(result))![0]);
+        const id = children.get(mode)!;
+        if (mode === 'BG' && result.toolName === 'agent_start' && !JSON.stringify(context.messages).includes('NESTED_SECRET_BG')) {
           await until(h.manager, () => Boolean(h.manager.get(id).run?.question));
-          return fauxAssistantMessage('Parent will answer the queued question');
+          return fauxAssistantMessage(fauxToolCall('agent_list', {}));
         }
         assert.match(JSON.stringify(context.messages), /NESTED_SECRET/);
         return fauxAssistantMessage(fauxToolCall('agent_send', { id, message: 'confirm' }));

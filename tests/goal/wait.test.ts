@@ -17,6 +17,25 @@ const lastText = (context: TranscriptContext) => {
   return result.content.map(part => part.type === 'text' ? part.text : '').join('\n');
 };
 
+test('a terminating tool leaves a pending job for the settlement continuation', { timeout: 15000 }, async () => {
+  const h = await host();
+  try {
+    const cwd = h.services.cwd, runtime = acquireRuntime(cwd);
+    assert.equal(runtime.mode, 'active');
+    const jobs = runtime.manager, ownerSessionId = h.session.sessionManager.getSessionId();
+    let received = '';
+    h.faux.setResponses([async context => {
+      const job = await jobs.start({ command: 'echo final-check', cwd, ownerSessionId, anchorEntryId: null }, testShell());
+      await jobs.wait(job.id);
+      return complete(context);
+    }, context => { received = JSON.stringify(context.messages); return fauxAssistantMessage('checked'); }]);
+    await h.session.prompt('/goal Check the result'); await h.idle();
+    assert.equal(h.goal()?.status, 'completed');
+    assert.equal(h.faux.state.callCount, 2);
+    assert.match(received, /Background job result: .*final-check/);
+  } finally { await h.dispose(); }
+});
+
 test('goal_wait resumes for the first listed settlement and batches unrelated results', { timeout: 15000 }, async () => {
   const root = agentDir(), h = await host({ root });
   try {

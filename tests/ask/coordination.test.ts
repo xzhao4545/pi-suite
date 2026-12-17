@@ -58,7 +58,7 @@ test('native asks hold real child questions and job completion; child questions 
     } as unknown as ExtensionUIContext, 'tui');
     let stage = 0, rootCalls = 0, jobId = '', wake = '', gateResult = '', resumed: Promise<void> | undefined;
     const children: string[] = [], childResults: string[] = [];
-    const respond: FauxResponseFactory = context => {
+    const respond: FauxResponseFactory = async context => {
       const prompt = userText(context);
       if (prompt === 'CHILD_A' || prompt === 'CHILD_B') {
         const result = context.messages.findLast(message => message.role === 'toolResult');
@@ -73,10 +73,11 @@ test('native asks hold real child questions and job completion; child questions 
           return fauxAssistantMessage(fauxToolCall('ask_user', { question: 'gate', defaultAnswer: 'approved', timeoutMs: outcome === 'timed_out' ? 20 : 0 }));
         case 2:
           gateResult = toolText(context);
-          if (outcome === 'cancelled') wake = userText(context);
-          return fauxAssistantMessage('Read the queued background work');
+          wake = userText(context);
+          if (outcome === 'cancelled') return fauxAssistantMessage('Waiting for the user');
+          stage++;
+          // Fall through: the first request after closing the form already has the batch.
         case 3:
-          if (outcome !== 'cancelled') wake = userText(context);
           // Sequential native tools preserve question order; the second deadline starts
           // when its view appears, while both real children remain waiting for the parent.
           return fauxAssistantMessage([
@@ -84,10 +85,11 @@ test('native asks hold real child questions and job completion; child questions 
             fauxToolCall('ask_user', { question: 'child B', defaultAnswer: 'approved', timeoutMs: 20 }),
           ]);
         case 4: return fauxAssistantMessage(children.map(id => fauxToolCall('agent_send', { id, message: 'approved' })));
-        case 5: return fauxAssistantMessage(fauxToolCall('job_read', { id: jobId }));
+        case 5:
+          await Promise.all(children.map(id => agents.get(id).run!.done.promise));
+          return fauxAssistantMessage(fauxToolCall('job_read', { id: jobId }));
         case 6: return complete(context);
-        // Child results queued behind the goal run wake one ordinary turn once the goal is complete.
-        default: return fauxAssistantMessage('Noted the child results');
+        default: return fauxAssistantMessage('Unexpected extra request');
       }
     };
     h.faux.setResponses(Array(20).fill(respond));
@@ -124,7 +126,9 @@ test('native asks hold real child questions and job completion; child questions 
       assert.ok(wake.includes(`${jobId} completed`));
       for (const run of runs) assert.ok(wake.includes(run.record.id) && wake.includes(run.record.prompt));
       assert.ok(wake.indexOf('CHILD_A') < wake.indexOf('CHILD_B'));
-      assert.equal(notices().length, 2, 'job, both child questions and goal continuation share one boundary message');
+      assert.equal(notices().length, 2, 'job and both child questions share one boundary message');
+      const batch = notices()[1];
+      assert.ok(batch.type === 'custom_message' && batch.display, 'questions remain visible in a mixed batch');
       const heldCalls = rootCalls;
       await delay(30);
       assert.deepEqual(shown, ['gate', 'child A']); assert.equal(rootCalls, heldCalls);
@@ -133,11 +137,14 @@ test('native asks hold real child questions and job completion; child questions 
       assert.deepEqual(dock.render(40), [], 'the next native Ask also covers Dock without consuming unanswered child questions');
       answer(forms.get('child A')!); await resumed; await h.idle(); await Promise.all(runs.map(run => run.done.promise));
       assert.deepEqual(shown, ['gate', 'child A', 'child B']);
-      assert.equal(h.goal()?.status, 'completed'); assert.equal(rootCalls, 8);
-      assert.match(JSON.stringify(notices().at(-1)), /Agent result/, 'a completed goal releases the child results');
+      assert.equal(h.goal()?.status, 'completed'); assert.equal(rootCalls, heldCalls + 3, 'no extra request after goal completion');
+      const results = notices().slice(2).flatMap(entry => entry.type === 'custom_message' && Array.isArray(entry.content) ? entry.content : []);
+      assert.equal(results.length, 2);
+      for (const id of children) assert.match(JSON.stringify(results), new RegExp(`Agent result: ${id} completed`));
       assert.deepEqual(childResults.slice().sort(), ['CHILD_A', 'CHILD_B'].map(question => `answered\n1. ${question} → custom: approved\nsource: parent`));
       for (const run of runs) { assert.equal(run.record.state, 'completed'); await invoke('agent_read', { id: run.record.id }); }
-      assert.equal(notices().length, 3); agents.changed(); await h.idle(); assert.equal(rootCalls, 8);
+      const delivered = notices().length; agents.changed(); await h.idle();
+      assert.equal(notices().length, delivered); assert.equal(rootCalls, heldCalls + 3);
     } finally {
       for (const view of forms.values()) view.cancel();
       await h.dispose(); rmSync(root, { recursive: true, force: true });
