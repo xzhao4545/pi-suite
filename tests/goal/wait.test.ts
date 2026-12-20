@@ -8,7 +8,7 @@ import { acquireRuntime } from '../../src/jobs/runtime.ts';
 import { SessionBinding } from '../../src/runtime/binding.ts';
 import { ToolError } from '../../src/runtime/errors.ts';
 import { WaitRegistry } from '../../src/runtime/wait.ts';
-import { host, complete, goalId } from '../support/host.ts';
+import { host, complete, goalId, goalView } from '../support/host.ts';
 import { agentDir, testShell } from '../support/jobs.ts';
 
 const lastText = (context: TranscriptContext) => {
@@ -49,20 +49,26 @@ test('goal_wait resumes for the first listed settlement and batches unrelated re
     const waitFor = [slow, fast];
     const wait = (context: TranscriptContext) => fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(context), reason: 'First build result', waitFor }));
     let response = '';
-    h.faux.setResponses([wait, context => { woke.resolve(context); return wait(context); }, context => {
+    h.faux.setResponses([wait, async context => {
+      assert.equal(goalView(context).access, 'none');
+      assert.deepEqual(h.goal()?.waitFor, waitFor);
+      await finish(fast);
+      return fauxAssistantMessage('Side question answered');
+    }, context => { woke.resolve(context); return wait(context); }, context => {
       response = lastText(context); return complete(context);
     }]);
     await h.session.prompt('/goal Read the first build result'); await h.idle();
     assert.deepEqual(h.goal()?.waitFor, waitFor);
     await finish(unrelated); await h.idle();
     assert.equal(h.faux.state.callCount, 1, 'an unlisted settlement stays queued');
-    await finish(fast);
+    await h.session.prompt('Unrelated question');
+    assert.equal(goalView(await woke.promise).access, 'execute');
     const wake = JSON.stringify((await woke.promise).messages.filter(message => message.role === 'user'));
     await h.idle();
     assert.equal(jobs.peek(slow).state, 'running', 'the second job is not required to settle');
     assert.match(wake, new RegExp(`${fast} completed`)); assert.match(wake, new RegExp(`${unrelated} completed`));
     assert.match(response, new RegExp(`^Not waiting: already settled \\(${fast}\\)`));
-    assert.equal(h.faux.state.callCount, 3); assert.equal(h.goal()?.status, 'completed');
+    assert.equal(h.faux.state.callCount, 4); assert.equal(h.goal()?.turns, 3); assert.equal(h.goal()?.status, 'completed');
   } finally { await h.dispose(); }
 });
 

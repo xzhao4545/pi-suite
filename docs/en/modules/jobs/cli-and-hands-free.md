@@ -69,7 +69,7 @@ One-off delegation to another agent CLI:
 }
 ```
 
-Quiet output is not proof that the program succeeded. A job stopped this way ends as `stopped` with `completionReason: "quiet"`. Updates arrive as notifications; `wait` returns early on them and `goal_wait` resumes on them. `job_start.timeoutMs` still limits the total run time.
+Quiet output is not proof that the program succeeded. A job stopped this way ends as `stopped` with `completionReason: "quiet"`. Updates arrive as notifications; `wait` returns early on them and [`goal_wait`](../goal.md#model-tools) resumes on them if `waitFor` includes that job or is omitted. `job_start.timeoutMs` still limits the total run time.
 
 ## Terminal view
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { MessageRenderOptions, Theme, ToolRenderers } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, MessageRenderOptions, Theme, ToolRenderers } from '@earendil-works/pi-coding-agent';
+import { SessionBinding } from '../../src/runtime/binding.ts';
+import { Notifications, type NotificationDetails } from '../../src/runtime/notifications.ts';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import { askParent, answerParent, questionNotification } from '../../src/agents/questions.ts';
 import { startRenderers, getRenderers, sendRenderers } from '../../src/agents/render.ts';
@@ -16,6 +18,31 @@ type Message = Parameters<typeof notificationRenderer>[0];
 function lines(message: Message, expanded: boolean, width = 80): string[] {
   return notificationRenderer(message, options(expanded), theme)!.render(width).map(line => line.trimEnd());
 }
+
+test('in-run batches retain quiet events for the model without revealing them alongside results', () => {
+  const binding = new SessionBinding();
+  binding.bind({ sessionManager: { getSessionId: () => 'owner' }, isIdle: () => false } as unknown as ExtensionContext);
+  const notices = new Notifications({} as ExtensionAPI, binding);
+  const add = (id: string, title: string, state?: string) => notices.enqueue('owner', id, title, undefined, 'event', { title, state });
+  const settle = () => {
+    const entry = notices.beforeSettle({ type: 'agent_before_settle', outcome: 'completed', entries: [], continue: false,
+      context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true } })!.entries![0];
+    assert.ok(entry.type === 'custom_message');
+    return { ...entry, role: 'custom' as const, timestamp: 0, details: entry.details as NotificationDetails };
+  };
+  add('job:a:update', 'Progress', 'running');
+  assert.equal(settle().display, false);
+  add('job:a:monitor', 'Monitor');
+  add('job:a', 'Job result', 'completed');
+  add('agent:b:run:result', 'Agent result', 'failed');
+  add('workflow:c:result', 'Workflow result', 'completed');
+  assert.equal(notices.pendingResults, 3);
+  const batch = settle();
+  assert.equal(batch.display, true); assert.equal(notices.pendingResults, 0);
+  assert.match(JSON.stringify(batch.content), /Monitor/);
+  assert.deepEqual(lines(batch, false), ['  2 results · completed', '  Agent result · failed']);
+  assert.deepEqual(lines(batch, true), ['  Job result · completed', '  Agent result · failed', '  Workflow result · completed']);
+});
 
 test('notification captions stay on one line per visible segment and expansion shows their bodies', () => {
   const message: Message = {

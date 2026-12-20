@@ -2,7 +2,7 @@
 
 [Documentation index](../index.md)
 
-A goal is a persistent objective for the main session. While a goal is active, the suite keeps asking the model to continue after each turn until the model completes it, reports a blocker, or you pause it. Switch: `modules.goal`. Display: `goal.display`.
+A goal is a persistent objective for the main session. While a goal is active and not waiting, the suite keeps asking the model to continue after each turn until the model completes it, reports a blocker, or you pause it. Switch: `modules.goal`. Display: `goal.display`.
 
 Each main session has one current goal, shared by all branches of that session tree. A new or forked session starts without a goal. Subagents do not inherit the goal.
 
@@ -13,7 +13,7 @@ Each main session has one current goal, shared by all branches of that session t
 | `/goal <objective>` | Create a goal and start working on it. Replacing an unfinished goal asks for confirmation. |
 | `/goal --tokens 100k <objective>` | Create a goal with a token budget. `k` and `m` suffixes are accepted. |
 | `/goal` or `/goal status` | Show the full objective, state, reason, ID, usage, turns, active time, progress and errors. |
-| `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. After Esc, the new text also restarts automatic work. |
+| `/goal edit <text>` | Change the objective. A turn running for the old text is aborted. Editing a paused goal leaves it paused, even after Esc. |
 | `/goal edit --tokens 200k` | Change the budget. Raise an exhausted budget, then `/goal resume`. |
 | `/goal pause` | Pause and cancel pending continuation and waits. Progress, usage and evidence are kept. |
 | `/goal resume` | Resume an unfinished goal. If the model is handling your message, a background notification or a retry for the same goal, its next request uses the restored permissions. If the current run cannot take over, Pi reports `Goal resumed · waiting` and continues when idle. |
@@ -27,42 +27,50 @@ The goal is stored as `active`, `paused` or `completed`. The status display show
 
 | Display | Meaning |
 | --- | --- |
-| `🎯 goal 03:27` | In progress: the model is working, or a continuation is scheduled. |
-| `⏳ goal` | Waiting for you, for external work (`goal_wait`), or for Pi to finish a retry or compaction. |
-| `⏸ goal` | Paused. `/goal` shows the reason. |
-| `✅ goal` | Completed. Shown for 5 seconds. |
+| `🎯 goal 03:27` | `Running`: the model is working, or a continuation is scheduled. |
+| `⏳ goal 03:27` | `Waiting`: waiting for you, for external work (`goal_wait`), or for Pi to finish a retry or compaction. |
+| `⏸ goal 03:27` | `Paused`: `/goal` shows the reason. |
+| `✅ goal 03:27` | `Completed`: shown for 5 seconds. |
 
-The time is active working time only; waiting and paused time are not counted.
+The timer counts active work only, not waiting or paused time. `/goal status` shows wait deadlines in local time.
 
 ## Pausing and resuming
 
-Pausing only stops automatic continuation. Whatever the reason, the model still handles every message you send, with all its tools; it just does not keep going on its own after that turn. If every requirement is already verified, it can complete the goal in that turn.
+You can keep chatting while a goal is paused or completed. Ordinary messages give the model no goal access (`none`). It can use other tools, but cannot resume or complete the goal. These turns do not count toward the goal's tokens, turns or active time.
 
-Whether your next message also restarts automatic work depends on why the goal paused:
+Use `/goal resume` to continue an unfinished goal or `/goal <objective>` to start a new one. A completed goal stays completed.
 
-| Cause | Your next message | `/goal resume` |
-| --- | --- | --- |
-| Esc in the editor, a cancelled `ask_user`, a failed or cancelled compaction | Restarts automatic work. | Restarts it. |
-| `goal_blocked`, final request failure after retries, automatic stop (below) | Restarts automatic work. | Restarts it. |
-| `/goal pause` | Handled; the goal stays paused. | Restarts it. |
-| Budget exhausted | Handled; the goal stays paused. | Raise the budget first. |
-| Quitting Pi, or a cold start of Pi | Handled; the goal stays paused. A new Pi process never continues a goal on its own. | Restarts it. |
+| Cause of pause | How to continue |
+| --- | --- |
+| Esc in the editor, a cancelled `ask_user`, a failed or cancelled compaction | Run `/goal resume`. Editing the text does not resume work. |
+| `goal_blocked` or automatic stop (below) | Address the blocker or review progress, then run `/goal resume`. |
+| Final request failure (`request_failed`) | Run `/goal resume` or retry that exact request as described below. |
+| `/goal pause` | Run `/goal resume`. |
+| Budget exhausted | Raise the budget first, then run `/goal resume`. |
+| Quitting Pi, or a cold start of Pi | Run `/goal resume`. A new Pi process never continues a goal on its own. |
 
-Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a run you interrupted (Esc or a cancelled question): notifications then wait and arrive together with your next message, `/goal resume`, a new `/goal <objective>` or a `/goal edit <text>` that restarts work; only a direct subagent's question still wakes the model.
+**Retrying a failed request.** Automatic retries keep the current run's permissions. If the goal pauses after the final failure, `/retry` can restore goal access from the first request of the new run. Enter in an empty editor does the same when `runtime.retryOnEmptyEnter` is enabled (off by default).
 
-**Automatic stop.** If 5 consecutive automatic turns make no tool calls, or repeat exactly the same tool calls and results, the goal pauses with reason `no_tools` or `repeated_tools`. This is a guard against loops; it does not judge quality. Your next message restarts automatic work and resets the count.
+- The failed assistant message ID must match the request that paused the goal. The session and branch binding, goal ID, revision and control version must all be unchanged since the pause.
+- Reloading Pi, switching branches or editing the goal invalidates the match. Retrying a different request or one interrupted by Esc does not resume the goal. If all retry attempts fail, the goal pauses again.
+
+Background notifications, `/reload`, tree navigation and compaction never restart a paused goal. While a goal is paused, notifications are still delivered; the model handles them in a turn without goal tools. The exception is a run you interrupted (Esc or a cancelled question): notifications then wait and arrive together with your next message, `/goal resume` or a new `/goal <objective>`; only a direct subagent's question still wakes the model. A notification alone never resumes a paused goal, even if the model then retries its reply successfully.
+
+**Automatic stop.** If 5 consecutive automatic turns make no tool calls, or repeat exactly the same tool calls and results, the goal pauses with reason `no_tools` or `repeated_tools`. This is a guard against loops; it does not judge quality. `/goal resume` restarts automatic work and resets the count.
 
 An `ask_user` that is skipped or times out keeps the goal running. Neither result counts as your consent.
 
 ## Model tools
 
-The model receives the exact `goalId` in the goal context and must pass it to these tools.
+Only a run with `execute` access can use goal tools. The model receives the exact `goalId` in the goal context and must pass it to these tools.
 
 | Tool | Use |
 | --- | --- |
-| `goal_complete(goalId, summary)` | Mark the goal complete. `summary` must audit each requirement with verification evidence. Completing twice is harmless and keeps the first evidence. |
+| `goal_complete(goalId, summary)` | Mark the goal complete. `summary` must audit each requirement with verification evidence. Ordinary chat cannot change the completion evidence. |
 | `goal_blocked(goalId, reason, evidence, repeatedTurns)` | Pause because the same external blocker has repeated for at least 3 consecutive turns. Unfinished work is not a blocker. |
-| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | Wait for work the model has already started. `waitFor` lists 1–50 `job_`/`agent_`/`wf_` IDs; the goal resumes when any of them settles. It also resumes at the optional `resumeAfterMs` deadline (1–2147483647 ms), on a monitor event or hands-free update from a listed job, on a question from any direct subagent, or on your message. Without `waitFor`, any notification resumes it. |
+| `goal_wait(goalId, reason, waitFor?, resumeAfterMs?)` | Wait for work the model has already started. `waitFor` lists 1–50 `job_`/`agent_`/`wf_` IDs; the goal resumes when any of them settles. It also resumes at the optional `resumeAfterMs` deadline (1–2147483647 ms), on a monitor event or hands-free update from a listed job, or on a question from any direct subagent. Without `waitFor`, any notification resumes it. |
+
+**Chatting during `goal_wait`.** The goal is still active. The model answers your message without goal access or usage charges against the goal. The wait list and deadline stay intact. If an awaited event arrives or the deadline passes during the chat, Pi starts a fresh run with goal access when idle. It does not give the chat goal access. Use `/goal pause` to cancel the wait and prevent automatic continuation.
 
 Tool errors: `INVALID_ARGS` for blank arguments, `NOT_FOUND` for an unknown `goalId`, `NOT_RUNNING` when `goal_wait` or `goal_blocked` is called while the goal is not running automatically, and `STALE_BINDING` when the goal was edited or replaced, or the turn no longer owns it.
 

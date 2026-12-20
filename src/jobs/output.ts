@@ -1,5 +1,6 @@
 import { fileSource, readBounded, boundedText, READ_LIMITS, type ReadPage, type ReadRequest } from '../runtime/read.ts';
 import { ToolError } from '../runtime/errors.ts';
+import { timeText } from '../ui/format.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import type { JobReader } from './control.ts';
 import type { InputRecord, JobSummary, Stream } from './types.ts';
@@ -15,7 +16,7 @@ function renderEvents(raw: string): string {
     if (!line.trim()) return line;
     let event: MonitorEvent;
     try { event = JSON.parse(line); } catch { return line; }
-    return `#${event.eventId} ${event.at} ${event.triggerId} ${event.stream}: ${sanitizeText(event.lineOrDiff)}${event.detectorError ? ` · detector failed: ${event.detectorError}` : ''}`;
+    return `#${event.eventId} ${timeText(event.at, true)} ${event.triggerId} ${event.stream}: ${sanitizeText(event.lineOrDiff)}${event.detectorError ? ` · detector failed: ${event.detectorError}` : ''}`;
   }).join('\n');
 }
 export function renderInput(raw: string): string {
@@ -23,7 +24,7 @@ export function renderInput(raw: string): string {
     if (!line.trim()) return line;
     let record: InputRecord;
     try { record = JSON.parse(line); } catch { return line; }
-    return `${record.at} ${record.source} ${record.kind} ${record.sensitive ? '[sensitive input sent]' : JSON.stringify(record.text ?? '')}`;
+    return `${timeText(record.at, true)} ${record.source} ${record.kind} ${record.sensitive ? '[sensitive input sent]' : JSON.stringify(record.text ?? '')}`;
   }).join('\n');
 }
 

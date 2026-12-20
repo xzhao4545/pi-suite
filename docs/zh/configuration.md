@@ -94,6 +94,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `ui.maxRows` | `12` | 空闲 Dock 的最大行数，1–30。不限制 `ask_user`。 |
+| `ui.timeZone` | Pi 进程本地时区 | 可选的 IANA 显示时区，如 `Asia/Kathmandu`。Pi 在远程主机或容器中运行时可指定；无效时区会报错。时间显示为 `YYYY-MM-DD HH:mm:ss UTC±HH:mm`，job 输入和监控事件保留毫秒。仅影响显示，cron 仍按 Pi 本地时区运行，两者不同时在规则旁标明运行时区。 |
 | `ui.highlightBuiltinCommands` | `true` | 对 Pi 内置 `bash` 和 `powershell` 工具调用中的命令做语法高亮。`false` 保留 Pi 原有的调用显示。job 命令始终高亮。 |
 
 ### ask、goal 与 tasks
@@ -163,7 +164,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 补充重试沿用 Pi `settings.json` 中的 `retry` 设置。等待时间从 `baseDelayMs` 开始，每次翻倍，最多等 `maxAgentDelayMs`，连续失败次数超过 `maxRetries` 时停止补充重试。原生请求失败也计入该次数。错误类型交替时，Pi 可能重新开始原生重试，因此总请求次数可能超过 `1 + maxRetries`。`retry.enabled: false` 或 `maxRetries: 0` 会关闭补充重试。Goal 只在最终失败后暂停。
 
 - 补充退避期间，Esc 取消重试，插话或追加消息会结束等待并交给 Pi 处理。`/retry` 跳过剩余等待，使用已安排的次数。Pi 原生退避由宿主管理。
-- 空闲时，`/retry` 可重试当前分支最后一次失败或中止的请求，即使自动重试已关闭。保留工具结果，不重复发送用户消息。恢复目标自动执行请用 `/goal resume`。
+- 空闲时，`/retry` 可重试当前分支最后一次失败或中止的请求，即使自动重试已关闭。保留工具结果，不重复发送用户消息。直接重试导致当前目标因 `request_failed` 暂停的请求时，会恢复目标自动执行。其他暂停请用 `/goal resume`。
 - `runtime.retryOnEmptyEnter` 默认关闭。启用后，空编辑器中的 Enter 与 `/retry` 等效。Dock 选中项和弹窗仍按原方式处理 Enter。请避免同时加载其他注册 `/retry` 或自动重试相同错误的插件。
 
 如只想关闭补充重试，在 `/suite` 将 `runtime.fallbackRetry` 设为 `false`，然后执行 `/reload`。

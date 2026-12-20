@@ -117,7 +117,7 @@ test('native asks hold real child questions and job completion; child questions 
         assert.ok(h.session.sessionManager.getBranch().some(entry => entry.type === 'custom' && entry.customType === 'pi-suite:await-user'));
         assert.equal(rootCalls, 3); assert.equal(notices().length, 2);
         assert.ok(runs.every(run => run.record.state === 'waiting' && run.question?.seen === true));
-        resumed = h.session.prompt('Continue with my explicit answer');
+        resumed = h.session.prompt('/goal resume');
       }
       await childReady.promise;
       assert.equal(h.goal()?.automatic, true); assert.equal(h.goal()?.waiting, undefined);
@@ -126,7 +126,8 @@ test('native asks hold real child questions and job completion; child questions 
       assert.ok(wake.includes(`${jobId} completed`));
       for (const run of runs) assert.ok(wake.includes(run.record.id) && wake.includes(run.record.prompt));
       assert.ok(wake.indexOf('CHILD_A') < wake.indexOf('CHILD_B'));
-      assert.equal(notices().length, 2, 'job and both child questions share one boundary message');
+      const beforeAnswers = outcome === 'cancelled' ? 3 : 2; // Explicit resume adds one control-only wake.
+      assert.equal(notices().length, beforeAnswers, 'job and both child questions share one boundary message');
       const batch = notices()[1];
       assert.ok(batch.type === 'custom_message' && batch.display, 'questions remain visible in a mixed batch');
       const heldCalls = rootCalls;
@@ -138,7 +139,7 @@ test('native asks hold real child questions and job completion; child questions 
       answer(forms.get('child A')!); await resumed; await h.idle(); await Promise.all(runs.map(run => run.done.promise));
       assert.deepEqual(shown, ['gate', 'child A', 'child B']);
       assert.equal(h.goal()?.status, 'completed'); assert.equal(rootCalls, heldCalls + 3, 'no extra request after goal completion');
-      const results = notices().slice(2).flatMap(entry => entry.type === 'custom_message' && Array.isArray(entry.content) ? entry.content : []);
+      const results = notices().slice(beforeAnswers).flatMap(entry => entry.type === 'custom_message' && Array.isArray(entry.content) ? entry.content : []);
       assert.equal(results.length, 2);
       for (const id of children) assert.match(JSON.stringify(results), new RegExp(`Agent result: ${id} completed`));
       assert.deepEqual(childResults.slice().sort(), ['CHILD_A', 'CHILD_B'].map(question => `answered\n1. ${question} → custom: approved\nsource: parent`));

@@ -71,17 +71,19 @@ Windows 已验证：
 | --- | --- | --- |
 | 契约 | 默认值与草稿、批量最终确认、预选/推荐身份、四种结果状态（answered/skipped/timed_out/cancelled，只有 cancelled 终止）、空闲期限重置、自动答案优先级与未回答位置通过。模型结果的 content 与 details 分离；短题上限 24 个 Unicode 码点，重名标 #N；删除题目只删除该题 context | [Ask 交互](../finished/pi-suite/ask/interaction.md)、[交互细化逐项验收](../finished/pi-suite/interaction-refinement/validation.md) |
 | 实际 CLI | 40×24、60×30、120×40 PTY 中，题型标记与配色、页签与鼠标切题、筛选外勾选、文本光标、自由输入、草稿保留、Review 提交与未回答拒绝、按键/滚轮重置期限、到期自动答案、顶层 Esc 跳过与再次 Esc 中断通过；实际 CLI 平台仅 Linux | [Ask 交互](../finished/pi-suite/ask/interaction.md) |
-| 协调 | 原生询问期间，child 的父级问题与 job 完成暂存，结束后与 goal 请求合并为一条消息；父级问题依次展示，排队题不启动期限；系统取消后 goal 等待新的用户 prompt，skipped/timed_out 保留自动许可；child 问题的父级协议期限独立管理 | [询问协调阶段](../finished/pi-suite/ask/coordination.md)；Windows 见 [询问验收](../finished/pi-suite/ask/windows-combination.md) |
+| 协调 | 原生询问期间，child 的父级问题与 job 完成暂存，结束后与 goal 请求合并为一条消息；父级问题依次展示，排队题不启动期限；系统取消后执行中的 goal 暂停，普通消息不恢复，skipped/timed_out 保留自动许可；child 问题的父级协议期限独立管理 | [询问协调阶段](../finished/pi-suite/ask/coordination.md)；Windows 见 [询问验收](../finished/pi-suite/ask/windows-combination.md) |
 
 ### goal
 
 | 范围 | 结论与边界 | 详情 |
 | --- | --- | --- |
-| 工具契约 | 空白参数返回 `INVALID_ARGS`；错误或缺失的 goalId 返回 `NOT_FOUND`；wait/block 在非 active 或仅结案轮返回 `NOT_RUNNING`；修订、绑定或请求取消代次失效，或非所属会话，返回 `STALE_BINDING`。新的用户审计轮可直接完成 paused，completed 幂等；工具错误经共享 `ToolError` 保留错误码与调用的 goalId | [目标接口](goal/operations.md) |
-| 生命周期 | 真实宿主核对正常继续、重试成功/耗尽、手动与阈值/溢出压缩、压缩取消、Esc、未回答询问、预算、reload、new/resume/fork、树切换和期限恢复；压缩摘要由公共 hook 提供。独立结案权限、pause/clear、quit 与真实 SIGKILL 后的冷恢复（需手动 resume）通过 | [交互细化逐项验收](../finished/pi-suite/interaction-refinement/validation.md) |
-| 请求合同与自动续跑 | 无压缩连续 20 次自然工具请求和 20 次边界续跑均只交付一份完整目标说明；usedTokens 与状态保存在当前 Store/UI；必要短控制只追加、不移除历史；其他提示节、动态工具增删与真实事件保留。Completions/Responses 中途更新与折叠的四种序列化组合保留强制 head、合同与工具声明。自动轮连续五轮无工具或活动相同时停跑，原因持久；用户审计与显式 resume、变化的只读研究、等待、reload/compact 与真实后台唤醒权限通过 | [续跑验收](../finished/pi-suite/goal/context-optimization.md) |
+| 工具契约 | 空白参数返回 `INVALID_ARGS`；错误或缺失的 goalId 返回 `NOT_FOUND`；wait/block 在非 active 时返回 `NOT_RUNNING`；修订、绑定或请求取消代次失效，或非所属会话，返回 `STALE_BINDING`。三个目标工具都要求 `execute`，普通用户消息不能完成暂停的目标或改写完成证据；工具错误经共享 `ToolError` 保留错误码与调用的 goalId | [目标接口](goal/operations.md) |
+| 生命周期 | 真实宿主核对正常继续、重试成功/耗尽、手动与阈值/溢出压缩、压缩取消、Esc、未回答询问、预算、reload、new/resume/fork、树切换和期限恢复；压缩摘要由公共 hook 提供。pause/clear、quit 与真实 SIGKILL 后的冷恢复（需手动 resume）通过 | [交互细化逐项验收](../finished/pi-suite/interaction-refinement/validation.md) |
+| 临时对话与等待 | 验收条件：暂停或完成后的普通消息使用 `none`，不计量、不结案、不恢复；Esc 后编辑保持暂停。`goal_wait` 期间临时对话保留对象和期限，等到指定事件或到期时由空闲后的新运行取得 `execute`，不升级临时对话 | [本轮权限](goal/lifecycle.md#本轮权限)；[续跑请求](goal/context.md#自动续跑请求) |
+| 失败请求重试 | 验收条件：同轮重试保留权限。最终失败后 `/retry` 或启用的空 Enter 仅在 `request_failed`、绑定、失败 assistant 消息 ID、目标 ID、修订和暂停后控制版本均匹配时恢复，首个请求持有 `execute`；再次耗尽则再次暂停。通知唤醒及其重试成功、过期控制和其他暂停原因均不恢复目标 | [失败请求重试](goal/lifecycle.md#失败请求重试) |
+| 请求合同与自动续跑 | 无压缩连续 20 次自然工具请求和 20 次边界续跑均只交付一份完整目标说明；usedTokens 与状态保存在当前 Store/UI；必要短控制只追加、不移除历史；其他提示节、动态工具增删与真实事件保留。Completions/Responses 中途更新与折叠的四种序列化组合保留强制 head、合同与工具声明。自动轮连续五轮无工具或活动相同时停跑，原因持久；显式 resume、变化的只读研究、等待、reload/compact 与真实后台唤醒权限通过 | [续跑验收](../finished/pi-suite/goal/context-optimization.md) |
 | 状态与上下文 | 每个主会话一份 version 1 当前文件，兼容导入 JSONL 中的 Goal version 1/2；同会话 tree/reload 共用当前状态，new/fork 默认无 Goal；暂停原因与显式恢复许可不随旧分支回滚。真实 SDK/本地 HTTP 比较正常续跑的完整 input 前缀及系统、工具、缓存键，控制、用量与 UI 更新不移除前次 Goal 历史；单文件导入/clear、迟到计量、存储错误、冷启动、混合通知、等待、预算、停跑、强制提示与压缩通过；外部 GoalStore 更新沿用共享订阅 | [Goal 状态与上下文验收](../finished/pi-suite/goal/goal-state-context/validation.md) |
-| 界面 | 实际 Node bin 的 regular/fullscreen 在 40/80/120 列覆盖 `/goal pause`、恢复一行摘要、Ctrl+O 原生展开/收起与前次原因，阅读不增加模型请求。宿主被普通输入占用时 `/goal resume` 即时显示 `Goal resumed · waiting`，目标已运行时显示 `Goal already running`。混合 job/agent 通知与 `/reload` 历史重建保留真实事件，隐藏结构化 Goal 控制片段。原生 custom message 不提供单消息鼠标展开，不模拟点击 | [Goal 与 Responses 恢复归档](../finished/pi-suite/goal/goal-responses-recovery.md) |
+| 界面 | 详情状态标签为 `Running`、`Waiting`、`Paused`、`Completed`，等待期限按本地时间显示。实际 Node bin 的 regular/fullscreen 在 40/80/120 列覆盖 `/goal pause`、恢复一行摘要、Ctrl+O 原生展开/收起与前次原因，阅读不增加模型请求。宿主被普通输入占用时 `/goal resume` 即时显示 `Goal resumed · waiting`，目标已运行时显示 `Goal already running`。混合 job/agent 通知与 `/reload` 历史重建保留真实事件，隐藏结构化 Goal 控制片段。原生 custom message 不提供单消息鼠标展开，不模拟点击 | [Goal 与 Responses 恢复归档](../finished/pi-suite/goal/goal-responses-recovery.md) |
 | Responses 恢复 | 10 组聚合覆盖真实 SDK serializer、HTTP/SSE、boundary/context_edit 与原生重试：资源 400 的 ID-only 修复；429/503/网络错误后成功；有限预算耗尽时保留最后错误；无新 ID 不重复恢复；默认关闭，拒绝不安全请求；普通参数/权限/额度/上下文错误不接管；暂停后的迟到成功被拒绝；两种公开边界扩展顺序；分支/端点/实例隔离。工具副作用不重放，原始失败保留，Goal 最终结算暂停。两种 Model Manager 加载顺序、两个并发 childSuite 请求，以及与 pause/clear/edit/replace/abort/new 的会话竞争通过 | [Responses 恢复](runtime/responses-recovery.md) |
 
 未验证：Windows 上的 goal 新行为、真实上游密文解密、全部第三方版本、生产缓存率或费用。

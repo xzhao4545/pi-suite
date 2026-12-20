@@ -1,8 +1,7 @@
 import { join } from 'node:path';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
-import { Value } from 'typebox/value';
 import type { Static } from 'typebox';
-import { configSchema, loadConfig, readConfig } from './config.ts';
+import { configSchema, loadConfig, readConfig, validateConfig as validate } from './config.ts';
 import { JsonStore } from './json-store.ts';
 
 export type ConfigLayer = 'user' | 'project';
@@ -30,10 +29,6 @@ function setField(data: ConfigData, path: string[], value: unknown): void {
     if (Object.keys(parent.target[parent.key] as object).length) break;
     delete parent.target[parent.key];
   }
-}
-function validate(data: unknown, path: string): ConfigData {
-  if (!Value.Check(configSchema, data)) throw new Error(`Invalid pi-suite configuration update: ${path}`);
-  return data;
 }
 class ConfigStore extends JsonStore<ConfigData> {
   constructor(path: string) { super(path, {}, data => validate(data, path), 'CONFIG'); }

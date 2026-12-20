@@ -6,6 +6,7 @@ import { CURSOR_MARKER, KeybindingsManager, TUI_KEYBINDINGS, Text, visibleWidth 
 import { BrowserView, browseState } from '../../src/ui/browser.ts';
 import { DetailsView } from '../../src/ui/details.ts';
 import { detailsContent, outputRow, readingDetailsContent, section } from '../../src/ui/structured-details.ts';
+import { timeText } from '../../src/ui/format.ts';
 import { jobDetail, jobViewerDetails } from '../../src/jobs/query.ts';
 import type { JobSummary } from '../../src/jobs/types.ts';
 import { readingRows } from '../../src/ui/reading.ts';
@@ -36,7 +37,7 @@ test('job viewer details format duration and output without changing the tool re
     `created ${job.createdAt} · started ${job.startedAt} · ended ${job.endedAt}`, 'exit: 1', 'timeoutMs: 120000',
     'cleanup: not_required', `error: ${job.error}`, 'task: 1.2 · source generation: initial:fixture']);
   const expected = [`ID: ${job.id}`, `Name: ${job.name}`, 'CWD: /work', 'Mode: pipe', 'State: failed', 'Runtime: 1m48s', '',
-    `Command: ${job.command}`, '', `Created: ${job.createdAt}`, `Started: ${job.startedAt}`, `Ended: ${job.endedAt}`,
+    `Command: ${job.command}`, '', `Created: ${timeText(job.createdAt)}`, `Started: ${timeText(job.startedAt!)}`, `Ended: ${timeText(job.endedAt!)}`,
     'Exit: 1', 'Timeout: 120000ms', 'Cleanup: not_required', '', `Error: ${job.error}`, '', 'Task: 1.2', '', '── Output: ──', job.outputPreview].join('\n');
   const view = detailsContent(jobViewerDetails(job), activeTheme());
   const plainView = new Text(expected, 0, 0);

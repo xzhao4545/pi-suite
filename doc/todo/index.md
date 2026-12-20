@@ -4,8 +4,7 @@
 
 ## 任务索引
 
-- [后台结果可见性与 Goal 失败恢复](notification-goal-recovery.md)
-- [本地时间显示](local-time-display.md)
+- 暂无待办。
 
 ## 规则
 

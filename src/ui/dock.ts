@@ -5,7 +5,7 @@ import { dockWindow } from './dock/rows.ts';
 import { executionRow } from './dock/line.ts';
 import { displayText, selectedRow, type DisplayText } from './browser-chrome.ts';
 
-const sourceOrder = ['goal', 'tasks', 'agents', 'jobs', 'workflows'];
+const sourceOrder = ['goal', 'tasks', 'agents', 'jobs', 'workflows', 'results'];
 
 export interface DockRow {
   id: string; text: string; priority: number; suffix?: DisplayText; parentId?: string; selectable?: boolean;

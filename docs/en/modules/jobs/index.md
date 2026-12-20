@@ -76,7 +76,7 @@ Example: wake the model when a dev server is ready or prints an error.
 }
 ```
 
-Events are stored in the `events` stream. Undelivered events for one job merge into a single notification with the newest 10. `wait` returns early on monitor events, and `goal_wait` resumes on them.
+Events are stored in the `events` stream. Undelivered events for one job merge into a single notification with the newest 10. `wait` returns early on monitor events. [`goal_wait`](../goal.md#model-tools) resumes on them if `waitFor` includes that job or is omitted.
 
 ## Jobs browser
 

@@ -94,6 +94,7 @@ Deleting a main session in `/resume` does not remove separately stored subagent 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `ui.maxRows` | `12` | Maximum rows of the idle Dock, 1–30. It does not limit `ask_user`. |
+| `ui.timeZone` | Pi process local time | Optional IANA display zone, e.g. `Asia/Kathmandu`. Set it when Pi runs on a remote host or in a container. Invalid zones are rejected. Suite shows `YYYY-MM-DD HH:mm:ss UTC±HH:mm`, with milliseconds for job input and monitor events. This changes only the display: cron still runs in Pi's local zone, shown beside the rule if different. |
 | `ui.highlightBuiltinCommands` | `true` | Syntax-highlight the command in Pi's built-in `bash` and `powershell` tool calls. `false` keeps Pi's original call display. Job commands are always highlighted. |
 
 ### ask, goal and tasks
@@ -163,7 +164,7 @@ Fallback retries are on by default for ordinary chats, Goal and subagents. Pi ha
 Fallback retries use the `retry` settings in Pi's `settings.json`. The delay starts at `baseDelayMs` and doubles up to `maxAgentDelayMs`, and fallback retries stop when consecutive failures exceed `maxRetries`. Native failures count toward this limit. When error types alternate, Pi may restart its native retry counter, so the total request count can exceed `1 + maxRetries`. Setting `retry.enabled` to `false` or `maxRetries` to `0` disables fallback retries. Goal pauses only on final failure.
 
 - During fallback backoff, Esc cancels the retry. Steering or sending a follow-up ends the wait and lets Pi handle the input. `/retry` skips the remaining delay using the scheduled attempt. Pi controls native backoff.
-- When idle, `/retry` retries the last failed or interrupted request on the current branch even when automatic retries are disabled. It retains tool results without resending your message. Use `/goal resume` to resume automatic work on a paused goal.
+- When idle, `/retry` retries the last failed or interrupted request on the current branch even when automatic retries are disabled. It retains tool results without resending your message. If this is the request that paused the current goal with `request_failed`, retrying it directly restores automatic work. For other pauses, use `/goal resume`.
 - `runtime.retryOnEmptyEnter` is off by default. Enable it to use Enter in an empty editor for `/retry`. Dock selections and dialogs keep their usual Enter behavior. Avoid loading another extension that registers `/retry` or retries the same errors.
 
 To disable only fallback retries, set `runtime.fallbackRetry` to `false` in `/suite`, then run `/reload`.

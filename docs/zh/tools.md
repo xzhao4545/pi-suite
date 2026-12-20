@@ -9,7 +9,7 @@
 | [`ask_user`](modules/ask.md#参数) | ask | 向用户提出单个问题或 2–4 个批量问题。 |
 | [`goal_complete`](modules/goal.md#模型工具) | goal | 附审计证据完成当前目标。 |
 | [`goal_blocked`](modules/goal.md#模型工具) | goal | 因反复出现的外部阻塞暂停目标。 |
-| [`goal_wait`](modules/goal.md#模型工具) | goal | 暂停目标的本轮执行，直到所列 job、agent 或 workflow 结束。 |
+| [`goal_wait`](modules/goal.md#模型工具) | goal | 等待外部工作或期限到达，普通对话不解除等待。 |
 | [`task_list`](modules/tasks.md#工具) | tasks | 列出任务并获取当前代次。 |
 | [`task_get`](modules/tasks.md#工具) | tasks | 读取单个组或子任务。 |
 | [`task_edit`](modules/tasks.md#工具) | tasks | 新增、更新、删除、开始、完成、阻塞或清空任务，可单项或原子批量执行。 |

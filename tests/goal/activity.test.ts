@@ -16,9 +16,11 @@ test("user work, changing read-only evidence and arranged waits reset automatic 
     h.faux.setResponses([arranged]);
     await h.session.prompt("/goal Research independent sources"); await h.idle();
     // Six identical provider/tool turns in a user-driven run are not six automatic rounds.
-    h.faux.setResponses([...Array.from({ length: 6 }, () => fauxAssistantMessage(fauxToolCall("evidence", { query: "natural-user" }))), arranged]);
+    const waiting = h.goal();
+    h.faux.setResponses([...Array.from({ length: 6 }, () => fauxAssistantMessage(fauxToolCall("evidence", { query: "natural-user" }))),
+      context => { assert.equal(goalView(context).access, 'none'); return fauxAssistantMessage('Reviewed'); }]);
     await h.session.prompt("Review this source in the current research phase"); await h.idle();
-    assert.equal(h.goal()?.reason, undefined); assert.equal(h.goal()?.waiting, "jobs");
+    assert.deepEqual(h.goal(), waiting);
     h.faux.setResponses([
       ...Array.from({ length: 6 }, (_, i) => fauxAssistantMessage(fauxToolCall("evidence", { query: `source-${i}` }))), arranged,
     ]);

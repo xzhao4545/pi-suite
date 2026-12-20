@@ -69,7 +69,7 @@
 }
 ```
 
-输出静默不代表程序成功。以这种方式停止的 job 结算为 `stopped`，且 `completionReason: "quiet"`。更新以通知送达；`wait` 会因更新提前返回，`goal_wait` 也会因此恢复。`job_start.timeoutMs` 仍限制总运行时间。
+输出静默不代表程序成功。以这种方式停止的 job 结算为 `stopped`，且 `completionReason: "quiet"`。更新以通知送达；`wait` 会因更新提前返回。[`goal_wait`](../goal.md#模型工具) 的 `waitFor` 包含该 job 或未指定时，更新也会让目标恢复。`job_start.timeoutMs` 仍限制总运行时间。
 
 ## 终端视图
 

@@ -4,7 +4,7 @@ import { bucket } from './state.ts';
 import type { JobReader } from './control.ts';
 import { isWorkflowGate, type JobSummary, type Workspace } from './types.ts';
 import { displayName, summaryLine } from './index.ts';
-import { elapsedText } from '../ui/format.ts';
+import { elapsedText, timeText } from '../ui/format.ts';
 import { field, outputRow, part, plainDetailLines, section, statePart, type StructuredDetails } from '../ui/structured-details.ts';
 export { readJobLog, renderInput, streamsOf } from './output.ts';
 
@@ -31,8 +31,9 @@ export async function listJobs(manager: JobReader, workspace: Workspace, query: 
   return { rows: page, nextCursor, errors };
 }
 /** Share the fields, but keep viewer presentation separate from the model-visible receipt. */
-export function jobDetailView(job: JobSummary, fullCommand = false, surface: 'receipt' | 'viewer' = 'receipt'): StructuredDetails {
+export function jobDetailView(job: JobSummary, fullCommand = false, surface: 'receipt' | 'viewer' | 'preview' = 'receipt'): StructuredDetails {
   const viewer = surface === 'viewer';
+  const timestamp = (value: string) => surface === 'receipt' ? value : timeText(value);
   const label = (display: string, receipt: string) => viewer ? display : receipt;
   const command = !fullCommand && job.command.length > 2000 ? `${job.command.slice(0, 2000)}… [${job.command.length} chars]` : job.command;
   const {cleanup} = job;
@@ -43,11 +44,11 @@ export function jobDetailView(job: JobSummary, fullCommand = false, surface: 're
     field(label('Runtime:', 'runtime:'), job.elapsedMs === undefined ? 'not started'
       : part(viewer ? elapsedText(job.elapsedMs) : `${(job.elapsedMs / 1000).toFixed(1)}s`, 'number')), null,
     field(label('Command:', 'command:'), command), null,
-    field(label('Created:', 'created'), part(job.createdAt, 'meta'),
-      ...(!viewer && job.startedAt ? [part(' · started ', 'label'), part(job.startedAt, 'meta')] : []),
-      ...(!viewer && job.endedAt ? [part(' · ended ', 'label'), part(job.endedAt, 'meta')] : [])),
-    viewer && job.startedAt ? field('Started:', part(job.startedAt, 'meta')) : undefined,
-    viewer && job.endedAt ? field('Ended:', part(job.endedAt, 'meta')) : undefined,
+    field(label('Created:', 'created'), part(timestamp(job.createdAt), 'meta'),
+      ...(!viewer && job.startedAt ? [part(' · started ', 'label'), part(timestamp(job.startedAt), 'meta')] : []),
+      ...(!viewer && job.endedAt ? [part(' · ended ', 'label'), part(timestamp(job.endedAt), 'meta')] : [])),
+    viewer && job.startedAt ? field('Started:', part(timeText(job.startedAt), 'meta')) : undefined,
+    viewer && job.endedAt ? field('Ended:', part(timeText(job.endedAt), 'meta')) : undefined,
     job.exitCode !== null || job.signal ? field(label('Exit:', 'exit:'), part(`${exit}`, typeof exit === 'number' ? 'number' : undefined)) : undefined,
     job.timeoutMs ? field(label('Timeout:', 'timeoutMs:'), part(viewer ? `${job.timeoutMs}ms` : job.timeoutMs, 'number')) : undefined,
     job.handsFree ? field(label('Supervision:', 'supervision:'), job.handsFree.config.mode, part(' · updates ', 'label'), part(job.handsFree.updates, 'number'),

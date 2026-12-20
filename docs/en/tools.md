@@ -9,7 +9,7 @@ The suite registers these tools for the model. Parameters are described on the l
 | [`ask_user`](modules/ask.md#parameters) | ask | Ask the user one question or a batch of 2–4. |
 | [`goal_complete`](modules/goal.md#model-tools) | goal | Complete the current goal with audited evidence. |
 | [`goal_blocked`](modules/goal.md#model-tools) | goal | Pause the goal for a repeated external blocker. |
-| [`goal_wait`](modules/goal.md#model-tools) | goal | Pause the goal's turn until listed jobs, agents or workflows settle. |
+| [`goal_wait`](modules/goal.md#model-tools) | goal | Wait for external work or a deadline without ending the wait when you chat. |
 | [`task_list`](modules/tasks.md#tools) | tasks | List tasks and get the current generation. |
 | [`task_get`](modules/tasks.md#tools) | tasks | Read one group or child task. |
 | [`task_edit`](modules/tasks.md#tools) | tasks | Add, update, delete, start, finish, block or clear tasks, singly or in an atomic batch. |

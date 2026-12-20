@@ -204,8 +204,8 @@ test('official CLI keeps reading frames continuous, adapts metadata, forks tasks
         assert.equal(storedGoal(goalFile)?.status, 'paused', 'cold recovery also revokes any unsaved active lease');
         assert.equal(snapshot()?.calls, 0);
         await resumed.promptAndWait('CLI_AUDIT');
-        assert.equal(storedGoal(goalFile)?.status, 'completed', 'completion-only audit does not need resume');
-        assert.equal(storedGoal(goalFile)?.progress, 'CLI completed-work audit');
+        assert.equal(storedGoal(goalFile)?.status, 'paused', 'an ordinary audit cannot close a paused goal');
+        assert.notEqual(storedGoal(goalFile)?.progress, 'CLI completed-work audit');
         assert.doesNotMatch(resumed.getStderr(), /TypeError|Extension errors/);
       } finally { await resumed.stop(); }
       assert.doesNotMatch(output, /TypeError|Extension errors/);

@@ -27,6 +27,7 @@ export const configSchema = Type.Object({
   }, { additionalProperties: false })),
   ui: Type.Optional(Type.Object({ maxRows: Type.Optional(Type.Integer({ minimum: 1, maximum: 30,
     description: "Idle Dock rows: 1–30 (default 12)." })),
+    timeZone: Type.Optional(Type.String({ description: "IANA display time zone, e.g. Asia/Kathmandu. Defaults to Pi's local zone." })),
     highlightBuiltinCommands: Type.Optional(Type.Boolean({ description: "Built-in Bash and PowerShell highlighting." })) }, { additionalProperties: false })),
   ask: Type.Optional(Type.Object({
     timeout: Type.Optional(Type.Integer({ minimum: 0, maximum: 2147483647 })),
@@ -64,7 +65,7 @@ export interface SuiteConfig {
   commands: { exit: boolean };
   modules: Record<"ask" | "tasks" | "jobs" | "goal" | "agents", boolean>;
   runtime: { fallbackRetry: boolean; retryOnEmptyEnter: boolean; openAIResponsesAutoRecovery: boolean };
-  ui: { maxRows: number; highlightBuiltinCommands: boolean };
+  ui: { maxRows: number; timeZone?: string; highlightBuiltinCommands: boolean };
   ask: { timeout: number; historyKey: KeyId };
   goal: { display: DisplayMode };
   tasks: { reminders: boolean };
@@ -91,6 +92,24 @@ export const defaults: SuiteConfig = {
     agents: mergePresets() },
 };
 
+export function validateConfig(value: unknown, path: string): Static<typeof configSchema> {
+  if (!Value.Check(configSchema, value)) throw new Error(`Invalid pi-suite configuration: ${path}`);
+  const timeZone = value.ui?.timeZone;
+  if (timeZone !== undefined) {
+    // Intl also accepts numeric offsets; those aren't named zones with calendar rules.
+    try {
+      if (/^[A-Za-z]/.test(timeZone)) {
+        new Intl.DateTimeFormat('en', { timeZone });
+        return value;
+      }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+    throw new Error(`Invalid ui.timeZone ${JSON.stringify(timeZone)} in ${path}: expected an IANA time zone`);
+  }
+  return value;
+}
+
 export function readConfig(path: string): Static<typeof configSchema> {
   let raw: string;
   try { raw = readFileSync(path, "utf8"); }
@@ -99,9 +118,7 @@ export function readConfig(path: string): Static<typeof configSchema> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
   }
-  const value: unknown = JSON.parse(raw);
-  if (!Value.Check(configSchema, value)) throw new Error(`Invalid pi-suite configuration: ${path}`);
-  return value;
+  return validateConfig(JSON.parse(raw), path);
 }
 
 export function loadConfig(cwd: string, agentDir = getAgentDir()): SuiteConfig {

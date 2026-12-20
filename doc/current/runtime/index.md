@@ -69,6 +69,7 @@
 | `runtime.fallbackRetry` | true | 见 [模型请求补充重试](#模型请求补充重试) |
 | `runtime.openAIResponsesAutoRecovery` | false | 见 [Responses 历史 ID 恢复](responses-recovery.md) |
 | `ui.maxRows` | 12 | 空闲 Dock 最多行数，1–30；询问另用 70% 终端高度上限，见 [统一界面](../ui/index.md#高度与状态) |
+| `ui.timeZone` | Pi 进程本地时区 | 可选 IANA 时区（如 `Asia/Kathmandu`），读取和写入配置时校验。Goal、Job、Agent 和调度的结构化时间按各时间点的偏移显示为 `YYYY-MM-DD HH:mm:ss UTC±HH:mm`，输入与监控日志保留毫秒。回放按当前显示时区格式化结构化字段，不改历史正文、原始日志字节偏移或 UTC 存储值。单次调度转换显示时间；间隔与 cron 规则不转换，cron 运行时区与显示时区不同时在规则旁标明 Pi 本地时区。 |
 | `ui.highlightBuiltinCommands` | true | 内置 bash/powershell 调用区的命令高亮，见 [设置与退出操作](settings.md) |
 | `ask.timeout` | 600000 | 用户空闲多久后询问超时，整数毫秒 0–2147483647；0 不设期限 |
 | `ask.historyKey` | ctrl+h | 询问历史键 |
@@ -196,7 +197,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和倒计时。Pi 原生可重试错误（包括耗尽或取消）、上下文超限、Responses 专项修复和已排队输入优先。steer 或 follow-up 排队后结束补充等待，Esc 或 Goal 中止取消等待。
 - `agent_before_settle` 只在宿主没有继续、没有待处理消息、失败源仍可见时追加 `context_edit`，从模型输入中省略本次失败并请求一次继续。历史保留原始错误，不新增用户消息、不重新执行已有工具调用。Goal 保持同一次运行的权限，最终结算时才按失败暂停。
 
-主会话始终注册 `/retry`（`runtime/retry/command.ts`）。补充退避中立即使用已安排的一次尝试。其他忙碌状态或输入已排队时拒绝启动。空闲时检查当前分支最后一条非系统消息，只有失败或中止的 assistant 才可重试。命令以空内容 `pi-suite:retry-trigger` 发起 custom 轮，解除通知等待，保留暂停目标的状态。`context` 和压缩准备过滤触发消息，`turn_end` 通过 `context_edit` 从模型输入中省略触发消息和对应失败响应。历史 `__retry_trigger` 仅在隐藏且正文为 `Retrying.` 时匹配。原始会话记录保留。
+主会话始终注册 `/retry`（`runtime/retry/command.ts`）。补充退避中立即使用已安排的一次尝试。其他忙碌状态或输入已排队时拒绝启动。空闲时检查当前分支最后一条非系统消息，只有失败或中止的 assistant 才可重试。命令以空内容 `pi-suite:retry-trigger` 发起 custom 轮，解除通知等待。仅[匹配的失败请求](../goal/lifecycle.md#失败请求重试)恢复目标执行权限。`context` 和压缩准备过滤触发消息，`turn_end` 通过 `context_edit` 从模型输入中省略触发消息和对应失败响应。历史 `__retry_trigger` 仅在隐藏且正文为 `Retrying.` 时匹配。原始会话记录保留。
 
 ### 通知投递
 
@@ -205,7 +206,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - 消息按主会话 ID 排队，同一请求 ID 的未投递消息被新消息替换。非当前会话的消息保留到该会话重新绑定。
 - 询问与目标详情打开期间持有阻塞令牌（`hold()`），暂不投递。
 - Goal 通过 `setAdmission` 根据队列中的请求 ID 和投递时机决定能否唤醒模型。结算时先核对本轮能否[承接目标续跑](../goal/context.md#自动续跑请求)，再取走批次并执行送达回调。自动运行中的目标会暂缓通知（等待用户，或 `goal_wait` 指定的对象都未结算）。暂停、完成或没有目标时通知照常投递，唤醒轮的目标 `access` 为 `none`，不恢复目标。
-- 等待用户：运行以中止结束（`agent_settled` 的 `aborted`，包括 Esc、询问被取消和程序化中止）后，所有模块的通知都不再唤醒模型，`flush` 与轮次结算都不投递；排队、同 ID 替换、撤销和消费照常。直接子代理提问（`agent:<id>:<runId>:ask`）例外，会连同整批通知唤醒模型，但这次唤醒不解除等待。下一条用户消息在 `before_agent_start` 解除等待，把整批通知作为该请求的附加消息送达，不另起一轮；通知 handler 注册在 Goal 生命周期之后，Goal 先恢复目标、清除等待，再判断准入。运行中插入的用户消息（steer、follow-up）在其 user message 的 `message_end` 解除等待；只入队后被取消的消息、斜杠命令和扩展 custom 消息不解除。`/goal resume`、`/goal <目标>` 以及安排了续跑的 `/goal edit <文本>` 也解除等待。Goal 控制命令为续跑新目标或新修订而中止旧运行时，该中止不进入等待（`GoalManager.continuingAfterAbort`）；`/goal pause`、`/goal clear` 和预算耗尽的中止仍进入等待。
+- 等待用户：运行以中止结束（`agent_settled` 的 `aborted`，包括 Esc、询问被取消和程序化中止）后，所有模块的通知都不再唤醒模型，`flush` 与轮次结算都不投递；排队、同 ID 替换、撤销和消费照常。直接子代理提问（`agent:<id>:<runId>:ask`）例外，会连同整批通知唤醒模型，但这次唤醒不解除等待。下一条用户消息在 `before_agent_start` 解除等待，把整批通知作为该请求的附加消息送达，不另起一轮；通知 handler 注册在 Goal 生命周期之后，Goal 先判定本轮权限，再判断准入；普通输入不恢复目标或解除 `goal_wait`。运行中插入的用户消息（steer、follow-up）在其 user message 的 `message_end` 解除等待；只入队后被取消的消息、斜杠命令和扩展 custom 消息不解除。`/goal resume`、`/goal <目标>` 以及安排了续跑的 `/goal edit <文本>` 也解除等待。Goal 控制命令为续跑新目标或新修订而中止旧运行时，该中止不进入等待（`GoalManager.continuingAfterAbort`）；`/goal pause`、`/goal clear` 和预算耗尽的中止仍进入等待。
 - 等待状态写入当前分支的 custom entry `pi-suite:await-user`（`data: { waiting }`），不进入模型上下文。绑定会话时取分支上最后一条该标记或用户消息：用户消息表示不等待，标记按 `waiting` 判断。因此状态在 `/reload`、重启和树切换后保持，各分支互不影响。
 
 投递时机：
@@ -226,7 +227,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - 一批中既有真实事件又有 Goal 续跑时，只发送真实事件的正文；Goal 的交付回调仍执行一次。只有 Goal 续跑时消息不显示。
 - 已交付的正文保留在会话中，不通过 context 事件删除旧的 Goal 控制文本；没有 segments 的历史消息不做文本清洗。
 - 显式 `/goal resume` 的显示条目只保存短结果，完整状态看当前 Goal。Goal 的说明文本、续跑规则和五轮自动停跑见 [请求与续跑](../goal/context.md)。
-- `turn_end` 与 `agent_before_settle` 的普通批次只进入模型上下文。含提问、失败、超时、停止或达到限制的批次同时显示；空闲唤醒和随用户输入投递时显示真实事件。
+- 运行中送达的 Job、Agent、Workflow 终态结果、提问与失败通知在会话中显示。普通进度和监控摘要仍进入模型上下文，但所属段标记 `hidden`，混合批次和历史回放也不显示该段。空闲唤醒和随用户输入投递时显示真实事件。待投递结果计数直接取自当前会话队列，不消费结果。
 - Tasks 提醒在自然的 turn_end 以同一格式追加，source 为 reminder，不请求模型继续。
 
 `notification-render.ts` 渲染这类消息：

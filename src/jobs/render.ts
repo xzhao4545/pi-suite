@@ -2,7 +2,7 @@ import type { MessageRenderer } from '@earendil-works/pi-coding-agent';
 import { Box, truncateToWidth } from '@earendil-works/pi-tui';
 import { displayNameOf } from '../runtime/display-name.ts';
 import { sanitizeText } from '../runtime/text.ts';
-import { elapsedText } from '../ui/format.ts';
+import { elapsedText, timeText } from '../ui/format.ts';
 import { readingText } from '../ui/reading.ts';
 import { readPageFields } from '../ui/rendering/read-page.ts';
 import { toolRenderers, toolLine, stateLine, type ToolExpandedRow, type ToolLine } from '../ui/tool-render.ts';
@@ -85,7 +85,11 @@ export const getRenderers = toolRenderers<JobArgs, JobDetails & { live: boolean 
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job', summary: jobDisplayName(args.id) }),
   collapsed: ({ job }) => ({ ...stateLine(job.state), title: displayName(job),
     meta: [{ text: job.state, tone: stateLine(job.state).tone! }, ...job.error ? [{ text: 'error', tone: 'error' as const }] : [], job.id] }),
-  expanded: ({ job, live }) => [...jobFields(job), { label: 'live', value: String(live) }],
+  expanded: ({ job, live }) => [...jobFields(job),
+    { label: 'created', value: timeText(job.createdAt) },
+    ...job.startedAt ? [{ label: 'started', value: timeText(job.startedAt) }] : [],
+    ...job.endedAt ? [{ label: 'ended', value: timeText(job.endedAt) }] : [],
+    { label: 'live', value: String(live) }],
 });
 export const readRenderers = toolRenderers<ReadArgs, ReadDetails>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job read', summary: jobDisplayName(args.id), meta: args.stream ? [args.stream] : [] }),

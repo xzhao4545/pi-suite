@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import { stripVTControlCharacters } from 'node:util';
+import { terminal } from '../support/terminal.ts';
+import { Transcript } from '../../src/ui/transcript.ts';
+import type { Dock } from '../../src/ui/dock.ts';
 import { host } from "../support/host.ts";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { agentDir, testShell } from "../support/jobs.ts";
@@ -21,7 +25,11 @@ const notices = (branch: SessionEntry[], id: string) => branch
   .filter(entry => entry.type === "custom_message" && entry.customType === "pi-suite:notification" && JSON.stringify(entry.content).includes(id));
 
 test('tool turns deliver unread jobs before the next request; only result-bearing reads cancel them', { timeout: 15000 }, async () => {
-  const h = await host({ tools: [...TOOLS, 'job_get'] });
+  const tui = terminal(32, 100);
+  let dock!: Dock, ui!: ExtensionContext['ui'];
+  const h = await host({ tools: [...TOOLS, 'job_get'], ui: context => ui = { ...context,
+    setWidget: (key, factory) => { if (key === 'pi-suite:dock' && typeof factory === 'function') dock = factory(tui, context.theme) as Dock; },
+  } });
   try {
     const cwd = h.services.cwd, runtime = acquireRuntime(cwd);
     assert.equal(runtime.mode, 'active');
@@ -46,6 +54,15 @@ test('tool turns deliver unread jobs before the next request; only result-bearin
     assert.match(JSON.stringify(requests[3].messages.at(-1)), new RegExp(`Background job result: ${ids[3]}`));
     const branch = h.session.sessionManager.getBranch();
     assert.deepEqual(ids.map(id => notices(branch, id).length), [1, 0, 0, 1]);
+    const batches = branch.filter(entry => entry.type === 'custom_message' && entry.customType === 'pi-suite:notification');
+    assert.equal(batches.length, 2);
+    // Rebuild from persisted data with Pi's native custom message component, not the model transcript.
+    const history = new Transcript(tui, cwd, undefined, { theme: ui.theme,
+      getMessageRenderer: type => h.session.extensionRunner.getMessageRenderer(type), getEntryRenderer: () => undefined });
+    history.setEntries(structuredClone(batches));
+    const lines = () => history.render(100).map(stripVTControlCharacters).filter(line => line.trim());
+    assert.deepEqual(lines().map(line => line.match(/job_[a-f0-9]{8}/)?.[0]), [ids[0], ids[3]]);
+    history.toggleTools(); assert.match(lines().join('\n'), /first\s+second/);
     const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     let steered = '';
     h.faux.setResponses([async () => { held.resolve(); await release.promise; return fauxAssistantMessage('first answer'); },
@@ -53,11 +70,13 @@ test('tool turns deliver unread jobs before the next request; only result-bearin
     const run = h.session.prompt('Start first request'); await held.promise;
     try {
       const late = await finish();
+      assert.match(stripVTControlCharacters(dock.render(100).join('\n')), /Results · 1 pending/);
+      assert.equal(notices(h.session.sessionManager.getBranch(), late).length, 0, 'painting the Dock does not deliver the result');
       await h.session.prompt('Also check the result', { streamingBehavior: 'steer' });
       release.resolve(); await run; await h.idle();
       assert.match(steered, new RegExp(`Background job result: ${late}.*Also check the result`));
     } finally { release.resolve(); await run; }
-    assert.ok(notices(branch, ids[0]).every(entry => entry.type === 'custom_message' && !entry.display));
+    assert.doesNotMatch(dock.render(100).join('\n'), /pending/);
   } finally { await h.dispose(); }
 });
 

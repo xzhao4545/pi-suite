@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { contentText, fauxAssistantMessage, fauxToolCall, type TranscriptContext } from '@earendil-works/pi-ai';
 import type { ExtensionContext, ExtensionUIContext } from '@earendil-works/pi-coding-agent';
 import { Notifications } from '../../src/runtime/notifications.ts';
-import { host } from '../support/host.ts';
+import { complete, goalView, host } from '../support/host.ts';
 import { agentDir } from '../support/jobs.ts';
 
 const failure = (errorMessage = 'unclassified failure') => fauxAssistantMessage('partial', {stopReason: 'error', errorMessage});
@@ -54,20 +54,38 @@ test('busy commands do not queue another request; Esc allows a manual retry', {t
   } finally { release.resolve(); await h.dispose(); }
 });
 
-test('empty Enter is opt-in and a manual retry of a paused Goal does not restore execution', {timeout: 10000}, async () => {
+test('empty Enter retries a failed Goal with execute access and continues automatically', {timeout: 10000}, async () => {
   const root = agentDir();
   writeFileSync(join(root, 'pi-suite.json'), JSON.stringify({runtime: {fallbackRetry: false, retryOnEmptyEnter: true}}));
   let input!: Parameters<ExtensionUIContext['onTerminalInput']>[0], text = '';
   const h = await host({root, retry: true, ui: ui => ({...ui, getEditorText: () => text, onTerminalInput(fn) { input = fn; return () => {}; }})});
   try {
-    h.faux.setResponses([failure(), ok()]);
+    h.faux.setResponses([failure(), ctx => { assert.equal(goalView(ctx).access, 'execute'); return ok(); }, complete]);
     await h.session.prompt('/goal test'); await h.idle();
     assert.equal(h.goal()?.reason?.kind, 'request_failed');
     text = 'draft'; assert.equal(input('\r'), undefined);
     text = ''; assert.deepEqual(input('\r'), {consume: true}); await h.idle();
-    assert.equal(h.goal()?.status, 'paused'); assert.equal(h.faux.state.callCount, 2);
+    assert.equal(h.goal()?.status, 'completed'); assert.equal(h.faux.state.callCount, 3);
+    assert.equal(h.goal()?.error, undefined);
     assert.equal(input('\r'), undefined);
   } finally { await h.dispose(); rmSync(root, {recursive: true, force: true}); }
+});
+
+test('/retry cannot resume an edited goal, an explicit pause or a failed side conversation', async () => {
+  const h = await host();
+  try {
+    for (const command of ['/goal edit Changed', '/goal pause', 'Temporary question']) {
+      h.faux.setResponses([failure()]);
+      await h.session.prompt('/goal Original'); await h.idle();
+      h.faux.setResponses([failure('side conversation')]);
+      await h.session.prompt(command); await h.idle();
+      const before = h.goal();
+      let access: string | undefined;
+      h.faux.setResponses([ctx => { access = goalView(ctx).access; return ok(); }]);
+      await h.session.prompt('/retry'); await h.idle();
+      assert.equal(access, 'none'); assert.deepEqual(h.goal(), before);
+    }
+  } finally { await h.dispose(); }
 });
 
 test('queued input interrupts Suite backoff and receives a new retry budget only on delivery', {timeout: 10000}, async () => {

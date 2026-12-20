@@ -8,9 +8,12 @@ type Source = "event" | "goal-continuation" | "reminder";
 /** Display only; content remains the model-facing notification protocol. */
 export type NotificationView = { title: string; state?: string; meta?: string[]; body?: string; question?: AgentQuestion };
 type Pending = { deferred?: boolean; text: string; source: Source; delivered?: () => void; view?: NotificationView };
-type Segment = { requestId: string; source: Source; view?: NotificationView };
+type Segment = { requestId: string; source: Source; view?: NotificationView; hidden?: boolean };
 const AWAIT_USER = 'pi-suite:await-user';
 export type NotificationDetails = { notificationVersion: 1; segments: Segment[] };
+// The producers reserve bare job IDs for results; monitor/update digests have a suffix.
+// Agent and workflow results carry an explicit suffix, unlike questions or schedule failures.
+const isResult = (id: string): boolean => /^job:[^:]+$|^(agent|workflow):.+:result$/.test(id);
 // Direct child questions can wake a parent even when ordinary results must wait.
 export const isQuestion = (requestId: string): boolean => requestId.startsWith("agent:") && requestId.endsWith(":ask");
 export class Notifications {
@@ -20,8 +23,16 @@ export class Notifications {
   private idleTimer?: NodeJS.Timeout;
   private deliveries = 0;
   private awaitingUser = false;
-  constructor(private pi: ExtensionAPI, private binding: SessionBinding) {}
+  constructor(private pi: ExtensionAPI, private binding: SessionBinding, private resultsChanged?: () => void) {}
   get deliverySequence(): number { return this.deliveries; }
+  // Read the active queue, not a second unread list that could outlive a branch switch.
+  get pendingResults(): number {
+    const active = this.binding.current;
+    const messages = active && this.pending.get(active.sessionId);
+    let count = 0;
+    if (messages) for (const id of messages.keys()) if (isResult(id)) ++count;
+    return count;
+  }
 
   bind(ctx: ExtensionContext): void {
     // Only the latest marker or user message can change the branch's wait state.
@@ -46,7 +57,9 @@ export class Notifications {
     return (!this.awaitingUser || ids.some(isQuestion)) && this.admission(ids, settling);
   }
 
-  cancel(sessionId: string, id: string): void { this.pending.get(sessionId)?.delete(id); }
+  cancel(sessionId: string, id: string): void {
+    if (this.pending.get(sessionId)?.delete(id) && isResult(id)) this.resultsChanged?.();
+  }
   has(sessionId: string, id: string): boolean { return this.pending.get(sessionId)?.has(id) ?? false; }
   detach(): void { clearTimeout(this.idleTimer); this.idleTimer = undefined; }
 
@@ -61,27 +74,32 @@ export class Notifications {
     let messages = this.pending.get(sessionId);
     if (!messages) this.pending.set(sessionId, messages = new Map());
     messages.set(id, { text, delivered, source, view });
+    if (isResult(id)) this.resultsChanged?.();
     this.flush();
   }
-  private take(sessionId: string): { content: TextContent[]; details: NotificationDetails } {
+  private take(sessionId: string, inRun: boolean): { content: TextContent[]; details: NotificationDetails } {
     const messages = this.pending.get(sessionId)!;
     this.pending.delete(sessionId);
+    if ([...messages.keys()].some(isResult)) this.resultsChanged?.();
     for (const message of messages.values()) message.delivered?.();
     // Details align with the model-facing content blocks; display never changes delivery.
     const events = [...messages].filter(([, message]) => message.source !== 'goal-continuation');
     // A real result/question already supplies the wake text. Goal still receives its
     // exactly-once delivery callback, without a redundant independent control block.
     const visible = events.length ? events : [...messages];
-    const segments = visible.map(([requestId, { source, view }]) => ({ requestId, source, ...(view && { view }) }));
+    // Persist segment visibility so a result doesn't reveal quiet updates in a mixed batch or on replay.
+    const segments = visible.map(([requestId, { source, view }]) => {
+      const hidden = inRun && !isResult(requestId) && !view?.question && !['failed', 'timed_out', 'stopped', 'limited', 'killed'].includes(view?.state ?? '');
+      return { requestId, source, ...(view && { view }), ...(hidden && { hidden }) };
+    });
     return { content: visible.map(([, message]) => ({ type: "text", text: message.text })), details: { notificationVersion: 1, segments } };
   }
 
   private takeNotice(sessionId: string, inRun = false) {
-    const message = this.take(sessionId);
+    const message = this.take(sessionId, inRun);
     ++this.deliveries;
     return { customType: 'pi-suite:notification', ...message,
-      display: message.details.segments.some(({ source, view }) => source !== 'goal-continuation' &&
-        (!inRun || view?.question || ['failed', 'timed_out', 'stopped', 'limited', 'killed'].includes(view?.state ?? ''))) };
+      display: message.details.segments.some(({ source, hidden }) => source === 'event' && !hidden) };
   }
 
   userMessage(): void {

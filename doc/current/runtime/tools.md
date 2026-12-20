@@ -56,7 +56,7 @@ Ask Transcript 使用共享 renderer 查询，child 查看器使用该次执行�
 - job_write 折叠为 `sent N B`，关闭输入时附 `stdin closed`；展开为输入（敏感时为 `[sensitive]`）、bytesSent 与 stdinClosed。
 - goal_complete 展开为完成摘要；StructuredOutput 折叠为 `accepted`，展开为提交的 JSON。
 
-`pi-suite:notification` 有专用 renderer。它按 `details.segments` 隐藏 Goal 自动续跑片段，除提问外，带显示视图的事件折叠时各占一行、展开后显示正文。Job 结果、更新、监控事件，以及 agent 和 workflow 结果的卡片元信息先列名称，后列暗色 ID；通知正文与模型 payload 不受影响。缺少匹配的元数据或真实事件含非文本内容时，交给 Pi 原生显示。格式见[通知消息格式](index.md#通知消息格式)。
+`pi-suite:notification` 有专用 renderer。它按 `details.segments` 隐藏 Goal 自动续跑与标为 `hidden` 的片段。同批多个成功结果折叠为一行计数，其他可见结果各占一行，展开后按顺序显示正文。Job 结果、更新、监控事件，以及 agent 和 workflow 结果的卡片元信息先列名称，后列暗色 ID；通知正文与模型 payload 不受影响。缺少匹配的元数据或真实事件含非文本内容时，交给 Pi 原生显示。格式见[通知消息格式](index.md#通知消息格式)。
 
 ## 错误边界
 

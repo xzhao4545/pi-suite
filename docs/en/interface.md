@@ -4,12 +4,13 @@
 
 ## The Dock
 
-The Dock is the suite's only persistent widget. It sits above the editor and shows up to five sections in a fixed order: Goal, Tasks, Agents, Jobs and Workflows. Empty sections are hidden.
+The Dock is the suite's only persistent widget. It sits above the editor and shows up to six sections in a fixed order: Goal, Tasks, Agents, Jobs, Workflows and Results. Empty sections are hidden.
 
 - **Tasks** shows task groups in ID order with their done/total count: ☐ todo, ⟳ doing, ⚠ blocked, ☑ done. Only the focus group is expanded: the group you selected in the Dock, otherwise the one with work in progress, then a blocked one, then the most recently updated. When idle, the Dock prioritizes the most recently completed child, 5 unfinished children and the titles of 4 other unfinished groups. `↑ … N more groups` and `↓ … N more groups` count groups hidden above and below. Within a group, the counts use `items`. Finished groups are counted in the last line.
 - **Agents** shows one row per subagent: its name with the model in parentheses, state, run time, input and output tokens, and tool count. Times are shown as `45s`, `12m05s`, `3h07m` or `2d04h`; token counts as `999`, `1.2k`, `3.4M` or `1B`, rounded down. A subagent waiting for an answer shows `waiting(parent)`; one waiting to retry shows a countdown such as `running · retry N/M · 4s`. Several runs of the same subagent share its row, which follows the latest run.
 - **Jobs** shows active jobs by name and state. Settled jobs, including failures, leave the Dock without waiting for a notification; their history remains in `/jobs`. Jobs still being cleaned up, or whose root process exit is unconfirmed, can remain visible.
 - **Workflows** shows active workflow runs.
+- **Results** shows how many job, background subagent and workflow results on the current branch are waiting for delivery, for example `Results · 2 pending`. This read-only count can change while a reply streams or a tool runs. It does not interrupt the request or wake the model. Delivery, `wait`, a read that returns the result, or cancellation removes the corresponding result from the count.
 
 When rows do not fit, the Dock collapses them and shows markers such as `↓ … 3 more items`. The idle height is limited to half the terminal minus the editor and footer, and to `ui.maxRows` (default 12). Below 18 terminal rows, each section shrinks to a one-line summary. While `ask_user` is shown, the Dock is hidden.
 
@@ -70,7 +71,9 @@ Every suite tool renders as one collapsed line in the conversation, for example 
 
 In expanded task results, `task_get` shows task details and `task_edit` shows changed fields. Expanded agent results show schedule fields, each pending question with its options, and each run affected by a stop, where applicable.
 
-During a run, routine results, updates and monitor events go to the model silently. Batches with subagent questions, failures, timeouts, stops or limits appear in the conversation, as do notifications that wake an idle session or arrive with your input. Multiple successful results in one batch collapse to a single count. Other events remain separate. Expand to see each event's text in order. The cards for job results, updates and monitor events, subagent results, and workflow results list names before IDs. Screens sent from a job terminal show a `Job screen` line with the job name and expand to the screen's rows.
+Job, background subagent and workflow results appear in the conversation when delivered, including during a run. Multiple successes in one batch collapse to a single count. Separate batches appear as they arrive. Questions, failures, timeouts, stops and limits appear individually. Expand to see the details in order. Progress updates and monitor events stay silent during a run, even when delivered with results. They appear when they wake an idle session or arrive with your input. Esc does not flush pending results.
+
+The cards for job results, updates and monitor events, subagent results, and workflow results list names before IDs. Screens sent from a job terminal show a `Job screen` line with the job name and expand to the screen's rows.
 
 State icons: ⟳ running, ⧗ queued, ? waiting, ✔ completed, ✘ failed, ⊘ stopped, ⏱ timed out or limited.
 

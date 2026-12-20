@@ -27,7 +27,9 @@ The package ships two skills: `pi-suite-jobs` teaches the model to run commands 
 
 ### Goal
 
-`/goal <objective>` sets one objective for the session. The model keeps working across turns until it completes the goal with evidence (`goal_complete`), reports a blocker (`goal_blocked`), or you pause it. `--tokens 100k` sets an optional token budget. `goal_wait` waits for jobs, subagents and workflows in the same way as `wait` (see [Agents](#agents)).
+`/goal <objective>` sets one objective for the session. The model keeps working across turns until it completes the goal with evidence (`goal_complete`), reports a blocker (`goal_blocked`), or you pause it. `--tokens 100k` sets an optional token budget. `goal_wait` lets the model wait for jobs, subagents and workflows while you keep chatting. Your messages leave the wait and its deadline intact.
+
+Ordinary chat cannot resume or complete a paused goal and does not count toward a paused or completed goal's usage. Use `/goal resume` to continue or `/goal <objective>` to start a new goal.
 
 ### Agents
 
@@ -90,6 +92,7 @@ When an agent finishes its work and the terminal is not in the foreground, a rem
 | Command | What it does |
 | --- | --- |
 | `/goal [--tokens 100k] <objective>` | Starts a goal. `/goal status`, `edit`, `pause`, `resume` and `clear` show, change, pause, resume or clear it. |
+| `/retry` | Retries a failed or interrupted request or skips fallback backoff. It [resumes a paused goal](docs/en/modules/goal.md#pausing-and-resuming) only when retrying the exact failure that paused it. |
 | `/tasks [group ID]` | Browse the task list, optionally opening one group. |
 | `/jobs [finished\|all] [workspace]` | Browse jobs, read logs, or take over a PTY with `i`. Lists active jobs of this session by default. |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | Browse subagent runs, transcripts, types, schedules and workflows; `/subagents workspace [...]` covers the whole workspace. |

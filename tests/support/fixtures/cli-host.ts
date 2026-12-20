@@ -27,6 +27,7 @@ export default function cliHost(pi: ExtensionAPI) {
       goalId, reason: 'CLI controlled external deadline', resumeAfterMs: 60000,
     }));
     const user = context.messages.findLast(message => message.role === 'user' && message !== contract);
+    if (context.messages.at(-1)?.role === 'toolResult') return fauxAssistantMessage('CLI_AUDIT_FINISHED');
     return (user ? contentText(user.content) : '').includes('CLI_AUDIT') ? fauxAssistantMessage(fauxToolCall('goal_complete', {goalId, summary: 'CLI completed-work audit'}))
       : fauxAssistantMessage('CLI_STOPPED_MANUAL_INPUT');
   };

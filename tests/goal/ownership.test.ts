@@ -22,7 +22,7 @@ function fixture() {
   } as unknown as ExtensionContext;
   binding.bind(ctx); status.bind(ctx.ui, { goal: 'status', agents: 'status', jobs: 'status' });
   const g = new GoalManager(pi, binding, notifications, status, new WaitRegistry());
-  const run = async (user = true) => { controller = new AbortController(); await g.beforeStart(user); await g.startRun(ctx); };
+  const run = async (user = true) => { controller = new AbortController(); await g.beforeStart(user ? 'user' : 'custom'); await g.startRun(ctx); };
   return { g, binding, notifications, ctx, run, statuses, sent, entries, sessionId };
 }
 const event = { type: 'agent_before_settle', outcome: 'completed', continue: false, entries: [], context: { pendingMessages: [] } } as unknown as AgentBeforeSettleEvent;
@@ -37,7 +37,7 @@ test('late usage preserves pause/edit; replacement, abort and binding changes re
     await assert.rejects(g.complete(id, 'Old audit', ctx), { code: 'STALE_BINDING' });
     await g.settled(true); await run();
     await g.edit('Changed revision', undefined, ctx); await g.messageEnd(usage, ctx);
-    assert.equal(g.goal!.usedTokens, 4);
+    assert.equal(g.goal!.usedTokens, 2, 'an unrelated chat is not billed to the paused goal');
     await assert.rejects(g.complete(id, 'Old revision', ctx), { code: 'STALE_BINDING' });
     await g.start('Replacement', ctx); await g.messageEnd(usage, ctx);
     assert.equal(g.goal!.usedTokens, 0); await run();
@@ -48,15 +48,18 @@ test('late usage preserves pause/edit; replacement, abort and binding changes re
   } finally { g.detach(); }
 });
 
-test('completion-only user audits preserve original evidence/time and do not grant wait/block permission', async () => {
+test('temporary chats have no Goal tools; explicit resume preserves idempotent completion', async () => {
   const { g, ctx, run, notifications, sessionId } = fixture();
   try {
     await g.start('Audit full objective', ctx); await run(); await g.pause(ctx); await g.settled(true);
-    assert.equal(await g.beforeStart(false), false); await g.settled(false); await run();
+    assert.equal(await g.beforeStart('custom'), false); await g.settled(false); await run();
     const id = g.goal!.id;
     await assert.rejects(g.wait(id, 'Not execution', undefined, ctx), { code: 'NOT_RUNNING' });
     await assert.rejects(g.block(id, 'Not execution', 'Evidence', ctx), { code: 'NOT_RUNNING' });
     await g.messageEnd(usage, ctx); assert.equal(g.goal!.status, 'paused');
+    await assert.rejects(g.complete(id, 'Unrelated work', ctx), { code: 'STALE_BINDING' });
+    assert.equal(g.goal!.turns, 0);
+    assert.equal(await g.resume(), 'resumed_in_place');
     assert.equal(await g.complete(id, 'Verified existing work', ctx), true);
     const at = g.goal!.completedAt;
     assert.equal(await g.complete(id, 'Do not replace evidence', ctx), false);
@@ -146,7 +149,7 @@ test('quit/cold startup preserve diagnostics and current Goal across stale histo
     await g.restore(ctx, 'startup'); await g.restore(ctx, 'tree');
     assert.equal(g.goal!.id, id); assert.equal(g.goal!.reason?.kind, 'startup');
     await run();
-    assert.equal(g.goal!.status, 'paused'); assert.equal(g.contextView(ctx)?.access, 'complete');
+    assert.equal(g.goal!.status, 'paused'); assert.equal(g.contextView(ctx), undefined);
     await g.beforeSettle(event); await g.settled(false);
     assert.equal(notifications.has(sessionId, `goal:${id}`), false);
     await g.resume(); await g.restore(ctx, 'tree'); assert.equal(g.goal!.status, 'active');
@@ -158,14 +161,14 @@ test('quit/cold startup preserve diagnostics and current Goal across stale histo
 test('errors remain provisional until final settlement; retries do not count as inactivity rounds', async () => {
   const { g, ctx, notifications, sessionId } = fixture();
   try {
-    await g.start('Recover', ctx); g.activity.delivered(); await g.beforeStart(false); await g.startRun(ctx);
+    await g.start('Recover', ctx); g.activity.delivered(); await g.beforeStart('notification'); await g.startRun(ctx);
     for (let i = 0; i < 6; i++) {
       g.endRun('429 retry'); await g.beforeSettle({ ...event, outcome: 'error', continue: true });
       assert.equal(g.goal!.status, 'active'); assert.equal(g.schedule, 'waiting_host'); await g.startRun(ctx);
     }
     g.endRun(); await g.beforeSettle(event); await g.settled(false);
     assert.ok(notifications.has(sessionId, `goal:${g.goal!.id}`));
-    await g.beforeStart(false); await g.startRun(ctx); g.endRun('401 final failure');
+    await g.beforeStart('notification'); await g.startRun(ctx); g.endRun('401 final failure');
     await g.beforeSettle({ ...event, outcome: 'error' }); assert.equal(g.goal!.status, 'active');
     await g.settled(false); assert.equal(g.goal!.reason?.kind, 'request_failed'); assert.equal(g.goal!.error, '401 final failure');
   } finally { g.detach(); }

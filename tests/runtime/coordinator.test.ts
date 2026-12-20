@@ -46,10 +46,17 @@ test("binding revocation fences wakeups; blocked notifications coalesce without 
   const notifications = new Notifications({ sendMessage: message => { sent.push(contentText(message.content)); } } as ExtensionAPI, binding);
   const old = binding.bind(ctx("a")); const release = notifications.hold();
   notifications.enqueue("a", "job:1", "old"); notifications.enqueue("a", "job:1", "new");
+  notifications.enqueue('a', 'agent:worker:run:result', 'read elsewhere');
+  assert.equal(notifications.pendingResults, 2, 'replacing a job result does not duplicate its count');
+  notifications.cancel('a', 'agent:worker:run:result');
+  assert.equal(notifications.pendingResults, 1);
   binding.revoke(); binding.bind(ctx("b")); release();
+  assert.equal(notifications.pendingResults, 0);
   assert.equal(binding.isCurrent(old), false); assert.deepEqual(sent, []);
   idle = false; binding.bind(ctx("a")); notifications.flush(); assert.deepEqual(sent, []);
+  assert.equal(notifications.pendingResults, 1);
   idle = true; notifications.flush(); notifications.flush(); assert.deepEqual(sent, ["new"]);
+  assert.equal(notifications.pendingResults, 0);
 });
 
 test('notifications wait after Esc, except for child questions, and join the next user request after rebinding', () => {
@@ -67,8 +74,9 @@ test('notifications wait after Esc, except for child questions, and join the nex
   idle = true; notices.flush();
   assert.equal(sent.length, 0, 'abort must not deliver existing work');
   assert.equal(sessionManager.getBranch().filter(entry => entry.type === 'custom' && entry.customType === 'pi-suite:await-user').length, 1);
-  notices.enqueue(sessionId, 'workflow:result', 'Arrived after Esc');
+  notices.enqueue(sessionId, 'workflow:w:result', 'Arrived after Esc');
   assert.equal(sent.length, 0, 'late work must not wake the model');
+  assert.equal(notices.pendingResults, 2);
   assert.equal(notices.beforeSettle({ type: 'agent_before_settle', outcome: 'completed', entries: [], continue: false,
     context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: true } }), undefined);
   notices.enqueue(sessionId, 'agent:b:ask', 'Child question');

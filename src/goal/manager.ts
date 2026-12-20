@@ -10,7 +10,7 @@ import { GoalActivity, autoStopMessage } from './activity.ts';
 import { GOAL_CONTINUATION, goalInstruction } from './context.ts';
 import { importGoal } from './snapshot.ts';
 import { goalStore, type GoalStore } from './store.ts';
-import { goalSummary, requiresExplicitResume, type Goal, type PauseKind, type Schedule } from './state.ts';
+import { goalSummary, type Goal, type PauseKind, type Schedule } from './state.ts';
 import { GoalWaitResources } from './wait.ts';
 
 export class GoalManager {
@@ -24,13 +24,16 @@ export class GoalManager {
   private runGoalId?: string;
   private runRevision?: number;
   private runBinding?: Binding;
-  private runAccess?: 'execute' | 'complete';
+  private runAccess?: 'execute';
+  // Only the next run on this binding can retry the final failed request.
+  private failedRequest?: { entryId: string; goalId: string; revision: number; control: number };
   private runSignal?: AbortSignal;
   // Pi reports only aborted, so remember when control deliberately superseded this run.
   private restartingRun = false;
   private steeredControl?: NonNullable<ReturnType<typeof goalInstruction>>['details'];
   private runningSince?: number;
   private pendingElapsed = 0;
+  private failedEntryId?: string;
   private lastError?: string;
   private readonly waitResources: GoalWaitResources;
   private completedTimer?: NodeJS.Timeout;
@@ -49,9 +52,9 @@ export class GoalManager {
       const goal = this.goal;
       if (this.fault) return false;
       if (!goal || goal.status !== 'active' || !goal.automatic) return true;
-      // Pi's boundary continuation skips before_agent_start. Leave a Goal wake
-      // (including a result ending goal_wait) for a fresh run if control changed.
-      if (settling && (goal.waiting || ids.includes(this.requestId)) && !this.canContinue) return false;
+      // Neither a tool boundary nor a temporary chat's starting batch may
+      // consume a wake that requires a fresh, authorized Goal run.
+      if ((settling || this.associated && !this.owned) && (goal.waiting || ids.includes(this.requestId)) && !this.canContinue) return false;
       return goal.waiting !== 'user' && (!goal.waitFor ||
         ids.some(id => isQuestion(id) || goal.waitFor!.some(waited => id === `job:${waited}:monitor` || id === `job:${waited}:update`)));
     });
@@ -63,7 +66,7 @@ export class GoalManager {
     return Boolean(this.goal && this.runGoalId === this.goal.id && this.runRevision === this.goal.revision && this.runBinding && this.binding.isCurrent(this.runBinding));
   }
   private get owned(): boolean { return Boolean(this.runAccess && this.associated); }
-  private get executing(): boolean { return this.owned && this.runAccess === 'execute' && this.goal?.status === 'active'; }
+  private get executing(): boolean { return this.owned && this.goal?.status === 'active'; }
   private get canContinue(): boolean {
     return this.executing && this.runControlRevision === this.controlRevision && !this.runSignal?.aborted;
   }
@@ -71,11 +74,11 @@ export class GoalManager {
     return Boolean(!this.fault && this.owned && this.runControlRevision === this.controlRevision && !signal?.aborted && !this.runSignal?.aborted &&
       (!this.runSignal || signal === this.runSignal) && ctx.sessionManager.getSessionId() === this.binding.current?.sessionId);
   }
-  contextView(ctx: ExtensionContext): { goal: Goal; access: 'execute' | 'complete' } | undefined {
+  contextView(ctx: ExtensionContext): { goal: Goal; access: 'execute' } | undefined {
     // Pi releases the low-level signal before overflow compaction, but the session run
     // still owns the retry. This projection does not loosen the tool's signal check.
-    if (!this.currentAccess(ctx, ctx.signal ?? this.runSignal)) return;
-    return { goal: this.goal!, access: this.executing ? 'execute' : 'complete' };
+    if (!this.executing || !this.currentAccess(ctx, ctx.signal ?? this.runSignal)) return;
+    return { goal: this.goal!, access: 'execute' };
   }
   instruction(ctx: ExtensionContext) {
     return goalInstruction(ctx, this.goal, this.contextView(ctx)?.access ?? 'none', this.control);
@@ -126,7 +129,7 @@ export class GoalManager {
     if (!this.writing) this.publish();
   }
   private fail(error: unknown): void {
-    this.fault = true; this.cancelRequest(); this.disarmWait(); this.runAccess = undefined;
+    this.fault = true; this.failedRequest = undefined; this.cancelRequest(); this.disarmWait(); this.runAccess = undefined;
     this.transition('idle');
     this.binding.current?.ctx.ui.notify(String(error), 'error');
   }
@@ -201,6 +204,7 @@ export class GoalManager {
     } catch (error) { this.fail(error); throw error; }
   }
   detach(): void {
+    this.failedRequest = undefined;
     this.activity.reset(); this.cancelRequest(); this.elapsed(); this.disarmWait();
     this.unsubscribe?.(); this.unsubscribe = undefined;
     clearTimeout(this.completedTimer); this.completedTimer = undefined;
@@ -231,12 +235,8 @@ export class GoalManager {
       if (changedText) {
         this.activity.reset(); this.cancelRequest(); this.goal.text = text; this.goal.revision++;
         if (this.goal.waiting === 'jobs') this.clearWait();
-        // New instructions continue a Goal stopped by Esc, not one under an explicit pause or budget limit.
-        if (this.goal.reason?.kind === 'cancelled') {
-          this.controlRevision++; this.goal.status = 'active'; this.goal.automatic = true; delete this.goal.reason;
-        }
       }
-      if (budget !== undefined) this.goal.budget = budget;
+      if (budget !== undefined) { this.goal.budget = budget; this.failedRequest = undefined; }
       if (this.goal.status === 'active' && this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) {
         this.pauseFor('budget'); if (owned && !ctx.isIdle()) ctx.abort();
         return false;
@@ -263,6 +263,11 @@ export class GoalManager {
     return current?.sessionId === ctx.sessionManager.getSessionId() ? current : undefined;
   }
   isCurrent(captured: Binding): boolean { return this.binding.isCurrent(captured); }
+  private activate(goal: Goal): void {
+    this.activity.reset(); this.controlRevision++;
+    goal.status = 'active'; goal.automatic = true; delete goal.reason;
+    this.clearWait(); delete goal.error;
+  }
   async resume(): Promise<'running' | 'resumed_in_place' | 'scheduled' | 'waiting_host'> {
     return this.change(() => {
       if (!this.goal || this.goal.status === 'completed') throw new Error('No unfinished goal to resume');
@@ -274,9 +279,7 @@ export class GoalManager {
         (!ctx.signal || ctx.signal === this.runSignal) &&
         (this.runControlRevision === this.controlRevision || this.executing && this.goal.waiting === 'jobs');
       if (inRun && this.executing && !this.goal.waiting) return 'running';
-      this.activity.reset(); this.controlRevision++;
-      this.goal.status = 'active'; this.goal.automatic = true; delete this.goal.reason;
-      this.clearWait(); delete this.goal.error;
+      this.activate(this.goal);
       if (inRun) {
         this.runAccess = 'execute'; this.runControlRevision = this.controlRevision;
         // The current run now owns continuation at its normal settle boundary.
@@ -315,21 +318,22 @@ export class GoalManager {
       if (this.binding.isCurrent(current) && this.goal?.id === goal.id && this.goal.revision === revision && this.controlRevision === control) this.activity.delivered();
     }, 'goal-continuation');
   }
-  async beforeStart(userInput: boolean): Promise<boolean> {
+  async beforeStart(source: 'user' | 'notification' | 'custom', retryTarget?: string): Promise<boolean> {
+    const failed = this.failedRequest;
+    this.failedRequest = undefined;
     if (!this.store) return false;
     await this.store.snapshot();
     if (!this.store.current.goal) return false;
     return this.change(() => {
       const goal = this.goal;
-      if (userInput) {
-        this.activity.reset();
-        if (goal?.status === 'paused' && !requiresExplicitResume(goal.reason!.kind)) {
-          this.controlRevision++;
-          goal.status = 'active'; goal.automatic = true; delete goal.reason;
-        }
-      }
+      if (goal?.reason?.kind === 'request_failed' && failed && retryTarget === failed.entryId &&
+          failed.goalId === goal.id && failed.revision === goal.revision && failed.control === this.controlRevision &&
+          (goal.budget === undefined || goal.usedTokens < goal.budget)) this.activate(goal);
       this.runControlRevision = this.controlRevision;
-      this.runAccess = goal?.status === 'active' && goal.automatic ? 'execute' : goal && userInput ? 'complete' : undefined;
+      // Only an admitted notification may end a wait. Associate temporary
+      // chats without granting access so /goal resume can take over in place.
+      this.runAccess = goal?.status === 'active' && goal.automatic && (!goal.waiting || source === 'notification') ? 'execute' : undefined;
+      if (source === 'user' && this.runAccess) this.activity.reset();
       this.runGoalId = goal?.id; this.runRevision = goal?.revision; this.runBinding = this.binding.current;
       if (this.executing) { this.cancelRequest(); this.clearWait(); }
       return this.owned;
@@ -345,8 +349,9 @@ export class GoalManager {
       if (this.goal?.waiting === 'jobs') this.clearWait(); this.transition('running');
     });
   }
-  endRun(error?: string): void {
+  endRun(error?: string, failedEntryId?: string): void {
     if (!this.executing) return;
+    this.failedEntryId = failedEntryId;
     this.lastError = error; if (!this.goal!.waiting) this.transition('waiting_host');
   }
   async messageEnd(event: MessageEndEvent, ctx: ExtensionContext) {
@@ -382,11 +387,16 @@ export class GoalManager {
     });
   }
   async settled(aborted: boolean): Promise<void> {
+    const failedEntryId = this.failedEntryId;
+    this.failedEntryId = undefined;
     if (this.executing) await this.change(() => {
       if (this.runControlRevision === this.controlRevision) {
         if (aborted && !this.goal!.waiting) this.pauseFor('cancelled');
-        else if (this.lastError) this.pauseFor('request_failed', this.lastError);
-        else if (!this.goal!.waiting) this.transition('idle');
+        else if (this.lastError) {
+          this.pauseFor('request_failed', this.lastError);
+          if (failedEntryId) this.failedRequest = { entryId: failedEntryId, goalId: this.goal!.id,
+            revision: this.goal!.revision, control: this.controlRevision };
+        } else if (!this.goal!.waiting) this.transition('idle');
       } else if (!this.goal!.waiting && this.goal!.automatic) { this.transition('idle'); this.request(); }
     });
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined; this.lastError = undefined;
@@ -400,7 +410,7 @@ export class GoalManager {
     if (status === 'answered' || status === 'timed_out') this.transition('running');
     else if (status === 'cancelled') await this.change(() => { this.goal!.waiting = 'user'; this.pauseFor('cancelled'); });
   }
-  beforeCompact(): void { if (this.goal?.status === 'active') this.transition('waiting_host'); }
+  beforeCompact(): void { if (this.goal?.status === 'active' && !this.goal.waiting) this.transition('waiting_host'); }
   async compacted(willRetry: boolean): Promise<void> {
     if (!this.goal || this.goal.status === 'completed') return;
     await this.change(() => {
@@ -412,7 +422,7 @@ export class GoalManager {
     });
     if (!willRetry) this.notifications.afterHostOperation();
   }
-  async compactFailed(error?: string): Promise<void> { if (this.goal?.status === 'active') await this.change(() => this.pauseFor('compaction_failed', error)); }
+  async compactFailed(error?: string): Promise<void> { if (this.goal?.status === 'active' && !(this.associated && !this.owned)) await this.change(() => this.pauseFor('compaction_failed', error)); }
   requireOwned(id: string, ctx: ExtensionContext, access: 'execute' | 'complete' = 'execute', signal?: AbortSignal): Goal {
     if (!this.goal || this.goal.id !== id) throw new ToolError('NOT_FOUND', 'No such goal; use the goalId from the latest Goal instruction', id);
     if (access === 'execute' && this.goal.status !== 'active') throw new ToolError('NOT_RUNNING', `Goal is ${this.goal.status}; goal_wait and goal_blocked require a running goal. Handle the user's request instead.${this.goal.status === 'paused' ? ' The user can run /goal resume to continue automatically.' : ''}`, id);

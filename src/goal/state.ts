@@ -2,8 +2,6 @@ import type { AutoStopReason } from './activity.ts';
 
 export type GoalLifecycle = 'active' | 'paused' | 'completed';
 export type PauseKind = 'manual' | 'blocked' | 'request_failed' | 'budget' | AutoStopReason | 'shutdown' | 'startup' | 'cancelled' | 'compaction_failed' | 'historical_stop' | 'permission';
-const explicitResumeKinds = new Set<PauseKind>(['manual', 'budget', 'shutdown', 'startup', 'historical_stop', 'permission']);
-export function requiresExplicitResume(kind: PauseKind): boolean { return explicitResumeKinds.has(kind); }
 export type GoalWait = { waiting: 'user' | 'jobs'; resumeAt?: number; waitFor?: string[] };
 export type PauseReason = { kind: PauseKind; previous?: string; automaticStop?: AutoStopReason; wait?: GoalWait };
 export interface Goal {
@@ -15,7 +13,7 @@ export interface Goal {
 }
 export type Schedule = 'running' | 'waiting_user' | 'waiting_jobs' | 'waiting_host' | 'detached' | 'idle';
 export type GoalUserState = 'running' | 'waiting' | 'paused' | 'completed';
-export const goalStateLabels: Record<GoalUserState, string> = { running: '进行中', waiting: '等待中', paused: '已暂停', completed: '已完成' };
+export const goalStateLabels: Record<GoalUserState, string> = { running: 'Running', waiting: 'Waiting', paused: 'Paused', completed: 'Completed' };
 export const pauseLabels: Record<PauseKind, string> = {
   manual: 'Manually paused', blocked: 'External blocker', request_failed: 'Model request failed', budget: 'Token budget reached',
   no_tools: 'No tool activity', repeated_tools: 'Repeated tool activity', shutdown: 'Session ended', startup: 'Session restored',

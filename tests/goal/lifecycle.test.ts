@@ -32,7 +32,7 @@ test("real host rejects invalid goal evidence, continues unfinished work once, t
   } finally { await h.dispose(); }
 });
 
-test('real host grants completion access on manual or budget pauses and execution access on recoverable pauses', { timeout: 15000 }, async () => {
+test('ordinary chats leave paused and completed goals untouched, including usage and evidence', { timeout: 15000 }, async () => {
   const h = await host();
   try {
     for (const state of ['request_failed', 'manual', 'blocked', 'budget'] as const) {
@@ -45,22 +45,19 @@ test('real host grants completion access on manual or budget pauses and executio
       if (state === 'manual') await h.session.prompt('/goal pause');
       assert.equal(h.goal()?.status, 'paused'); assert.equal(h.goal()?.reason?.kind, state); assert.equal(h.goal()?.automatic, false);
       const before = h.goal()!, calls = h.faux.state.callCount;
-      const resumes = state === 'request_failed' || state === 'blocked';
       h.faux.setResponses([context => {
-        assert.equal(h.goal()?.status, resumes ? 'active' : 'paused'); assert.equal(h.goal()?.automatic, resumes);
-        assert.equal(goalView(context).access, resumes ? 'execute' : 'complete');
-        return complete(context);
+        assert.equal(goalView(context).access, 'none');
+        return fauxAssistantMessage('Unrelated answer');
       }]);
-      await h.session.prompt('Audit existing work and close this goal only if every requirement is verified.'); await h.idle();
-      assert.equal(h.faux.state.callCount, calls + 1); assert.equal(h.goal()?.status, 'completed');
-      assert.equal(h.goal()?.id, before.id); if (!resumes) assert.equal(h.goal()?.elapsedMs, before.elapsedMs);
-      assert.equal(h.goal()?.error, before.error); assert.equal(h.goal()?.turns, before.turns + 1);
-      const at = h.goal()!.completedAt, progress = h.goal()!.progress;
-      h.faux.setResponses([context => fauxAssistantMessage(fauxToolCall('goal_complete', { goalId: goalId(context), summary: 'Do not replace evidence' }))]);
+      await h.session.prompt('What is 2 + 2?'); await h.idle();
+      assert.equal(h.faux.state.callCount, calls + 1); assert.deepEqual(h.goal(), before);
+      if (state === 'budget') await h.session.prompt('/goal edit --tokens 100k');
+      h.faux.setResponses([complete]); await h.session.prompt('/goal resume'); await h.idle();
+      assert.equal(h.goal()?.status, 'completed');
+      const completed = h.goal();
+      h.faux.setResponses([ctx => { assert.equal(goalView(ctx).access, 'none'); return fauxAssistantMessage('Done'); }]);
       await h.session.prompt('Confirm the existing completed goal.'); await h.idle();
-      assert.equal(h.goal()?.completedAt, at); assert.equal(h.goal()?.progress, progress);
-      const result = h.session.messages.findLast(message => message.role === 'toolResult');
-      assert.match(JSON.stringify(result), /Goal already completed/); assert.ok(!JSON.stringify(result).includes('Do not replace evidence'));
+      assert.deepEqual(h.goal(), completed);
       await h.session.prompt('/goal stop'); assert.equal(h.goal()?.status, 'completed');
       await h.session.prompt('/goal clear'); assert.equal(h.goal(), undefined);
     }
@@ -99,6 +96,17 @@ test("host retry succeeds without suite retry; exhausted retries persist final f
     await h.session.prompt("/goal Verify final error"); await h.idle();
     assert.equal(h.faux.state.callCount, 4); assert.equal(h.goal()?.status, 'paused'); assert.equal(h.goal()?.reason?.kind, 'request_failed');
     assert.match(h.goal()?.error ?? "", /503/); assert.match(h.statuses.get("goal") ?? "", /^⏸ goal \d+:\d{2}(?::\d{2})?$/);
+    h.faux.setResponses([error(), error()]);
+    await h.session.prompt('/retry'); await h.idle();
+    assert.equal(h.faux.state.callCount, 6); assert.equal(h.goal()?.reason?.kind, 'request_failed');
+    const paused = h.goal();
+    h.faux.setResponses([error(), context => {
+      assert.equal(goalView(context).access, 'none');
+      return fauxAssistantMessage('Handled job result');
+    }]);
+    await h.session.sendCustomMessage({ customType: 'pi-suite:notification', display: true, content: 'Job result' }, { triggerTurn: true });
+    await h.idle();
+    assert.equal(h.faux.state.callCount, 8); assert.deepEqual(h.goal(), paused);
   } finally { await h.dispose(); }
 });
 
@@ -170,7 +178,7 @@ test('resume during a paused custom retry steers execute before the next request
   } finally { release.resolve(); await h.dispose(); }
 });
 
-test('resuming a completion-only run grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
+test('resuming a temporary chat grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
   const h = await host({ compact: true, keepRecentTokens: 0, contextWindow: 12000, reserveTokens: 2000, extend: pi => {
     pi.on('session_before_compact', event => ({ compaction: { summary: 'Compacted safely',
       firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } }));
@@ -186,7 +194,7 @@ test('resuming a completion-only run grants execute on its next request without 
       goalId: goalId(context), reason: 'External work',
     }));
     h.faux.setResponses([wait, async context => {
-      assert.equal(goalView(context).access, 'complete');
+      assert.equal(goalView(context).access, 'none');
       started.resolve(); await release.promise;
       return fauxAssistantMessage('progress '.repeat(4200));
     }, context => {
@@ -313,7 +321,9 @@ test("manual compact aborts an active response without restarting the paused goa
     await h.session.prompt("/goal Compact during work"); await started.promise;
     const compacting = h.session.compact(); release.resolve(); await compacting; await h.idle();
     assert.equal(h.faux.state.callCount, 2); assert.equal(h.goal()?.reason?.kind, 'cancelled');
-    await h.session.prompt("Continue after compaction"); await h.idle();
+    await h.session.prompt('/goal edit Continue after compaction');
+    assert.equal(h.goal()?.status, 'paused');
+    await h.session.prompt('/goal resume'); await h.idle();
     assert.equal(h.faux.state.callCount, 3); assert.equal(h.goal()?.status, "completed");
     assert.ok(h.writes.some(text => text?.startsWith("⏳ goal ")));
   } finally { release.resolve(); await h.dispose(); }

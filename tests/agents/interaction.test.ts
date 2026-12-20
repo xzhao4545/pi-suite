@@ -51,7 +51,9 @@ test('a parent sees a completed child on its next tool turn, excluding the run r
     const result = next!.messages.findLast(message => message.role === 'toolResult');
     assert.match(JSON.stringify(result), /second child result/);
     assert.match(JSON.stringify(next!.messages.at(-1)), /Agent result: .*first child result/);
-    assert.equal(h.notices().length, 1); assert.ok(!JSON.stringify(h.notices()).includes(second.record.runId));
+    const notices = h.notices();
+    assert.equal(notices.length, 1); assert.ok(notices[0].type === 'custom_message' && notices[0].display);
+    assert.ok(!JSON.stringify(notices).includes(second.record.runId));
     assert.ok(first.consumed && second.consumed);
   } finally { release.resolve(); await parent; await h.cleanup(); }
 });
@@ -127,7 +129,9 @@ test('same-agent unread runs have independent read cancellation and one coalesce
     const fifth = (await h.manager.send(first.record.id, 'RUN_FIVE', { ctx: h.ctx }, h.config)).run; await fifth.done.promise;
     release.resolve(); await parent; await h.idle();
     assert.equal(h.notices().length, 2, 'two executions pending at one boundary share one message');
-    const batch = JSON.stringify(h.notices().at(-1));
+    const latest = h.notices().at(-1);
+    assert.ok(latest?.type === 'custom_message' && latest.display);
+    const batch = JSON.stringify(latest);
     assert.ok(!batch.includes(third.record.runId)); assert.ok(batch.includes(fourth.record.runId)); assert.ok(batch.includes(fifth.record.runId));
     assert.equal(fourth.consumed, true); assert.equal(fifth.consumed, true);
     h.manager.changed(); await h.idle(); assert.equal(h.notices().length, 2);

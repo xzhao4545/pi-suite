@@ -4,7 +4,7 @@ import type { Goal } from './state.ts';
 export const GOAL_CONTEXT = 'pi-suite:goal-context';
 export const GOAL_CONTROL = 'pi-suite:goal-control';
 export const GOAL_CONTINUATION = 'Continue the current goal.';
-type Access = 'execute' | 'complete' | 'none';
+type Access = 'execute' | 'none';
 type Control = { goalId: string | null; revision: number | null; control: number; access: Access; budget: number | null; status: string };
 
 // Sent once per goal revision; later changes only append the short control JSON.
@@ -14,8 +14,7 @@ type Control = { goalId: string | null; revision: number | null; control: number
 const rules = 'Work until every original requirement is implemented and verified; do not replace the objective with an easier one. ' +
   'The latest Goal instruction or control message replaces earlier ones. ' +
   'access "execute": the goal is running and continues automatically across turns; goal_wait and goal_blocked are available. ' +
-  'access "complete": the goal is paused or completed and does not continue on its own. Handle the user\'s message normally with any tools; ' +
-  'call goal_complete only if every requirement is already verified. If the user wants automatic work to continue, they run /goal resume. ' +
+  'access "none": handle only the current message or notification. Do not pursue the goal or call goal tools. ' +
   'Skipped, timed_out and cancelled ask_user answers are not consent.';
 
 /** Derived delivery metadata only: it is never a state or permission recovery source. */

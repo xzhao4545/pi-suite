@@ -11,7 +11,7 @@ export function registerGoalTools(pi: ExtensionAPI, manager: GoalManager): void 
   registerBoundTool(pi, {
     name: "goal_complete",
     ...completeRenderers, label: "Goal Complete", executionMode: "sequential",
-    description: "Mark the current goal complete after checking every original requirement. Do not complete partial or unverified work. Works while the goal runs, and in a user turn while it is paused. On an already completed goal it keeps the first summary.",
+    description: "Mark a running goal complete after checking every original requirement. Do not complete partial or unverified work.",
     parameters: Type.Object({ goalId, summary: Type.String({ minLength: 1, maxLength: 4000, description: "Each requirement with the evidence that verifies it" }) }),
     async execute(_id, params, signal, _update, ctx) {
       if (!params.summary.trim()) throw new ToolError("INVALID_ARGS", "summary must list each requirement with its verification evidence", params.goalId);
@@ -37,7 +37,7 @@ export function registerGoalTools(pi: ExtensionAPI, manager: GoalManager): void 
     name: "goal_wait",
     ...waitRenderers, label: "Goal Wait", executionMode: "sequential",
     description: "Pause the running goal until external work you started (jobs, subagents, workflows) needs attention. Call it alone, and not for work you can do now. " +
-      "The goal resumes when the user sends a message, a direct subagent asks a question, or resumeAfterMs passes. " +
+      "The goal resumes when a direct subagent asks a question or resumeAfterMs passes. " +
       "With waitFor it also resumes when any listed ID settles or a listed job emits a monitor event or hands-free update; without waitFor, any notification resumes it.",
     parameters: Type.Object({ goalId, reason: Type.String({ minLength: 1, maxLength: 1000, description: "What the goal is waiting for" }),
       waitFor: Type.Optional(Type.Array(Type.String({ pattern: WAIT_ID_PATTERN }), { minItems: 1, maxItems: 50,

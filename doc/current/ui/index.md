@@ -7,7 +7,7 @@
 | `Dock` | dock.ts、dock/ | 唯一常驻 widget，键为 `pi-suite:dock` |
 | `StatusPublisher` | status.ts | 写入 footer 状态槽位，提交 Agents/Jobs 的 Dock 行 |
 | `PresentationTicker` | ticker.ts | Dock 运行时间的每秒刷新 |
-| `elapsedText`、`countText` | format.ts | 运行时间与 token 数的紧凑格式 |
+| `elapsedText`、`countText`、`timeText` | format.ts | 运行时间与 token 数的紧凑格式、绝对时间的本地显示 |
 | `openReading` 等 | reading.ts | 阅读 overlay 的尺寸与页面交接 |
 | `DetailsView` | details.ts | 标题、滚动正文、底部信息与动作 |
 | `BrowserView` | browser.ts、browser-chrome.ts | 列表加详情的浏览器 |
@@ -61,12 +61,13 @@
 | Tasks | 任务组与子任务，只展开焦点组，见 [任务操作](../tasks/operations.md#常驻摘要) | 优先保留焦点组及当前子任务；选择时围绕选中对象显示 |
 | Agents | 每个 agent 一行，取其最新 run（含父级可见的待答问题）；被新 run 取代的旧失败 run 不占行。`名称 (modelId)`，modelId 为 `provider/` 之后的部分；右侧 `状态 · 运行时间 · ↑输入 ↓输出 · N tools`，窄时依次退为 `状态 · 运行时间 · N tools`、`状态 · 运行时间`、`状态`。待父级回答时状态为 `waiting(parent)`；等待模型请求重试的 run 在状态后附 dim 的 `retry N/M · 4s` 倒计时；排队与未启动的运行时间为 0 | 最新 run 为活动记录（queued、starting、running、waiting、stopping）或未消费的 failed/limited。优先级：待答问题 100，失败 80，stopping 75，其他 25，queued 15 |
 | Jobs | job 显示名；右侧 `状态 · exit N（或 signal） · 运行时间 · 模式`，按需追加 `cleanup pending/unconfirmed`、`events N`；窄时退为状态加 cleanup，再只留 cleanup 或状态 | [活动 job](../jobs/index.md#结算与停止)，与状态栏计数使用同一条件。优先级：cleanup 100，stopping 75，其他 20 |
+| Results | 当前会话尚未投递的 Job、Agent、Workflow 终态结果合计，`N pending`，只读且不可选 | 数量非零时显示，优先级 85；读取、撤销或投递后同步更新 |
 
 Agents 标题右侧按本分区对象统计状态数量，顺序为 starting、running、waiting、waiting(parent)、stopping、queued、failed、limited，例如 `2 running · 1 queued`；当前父级可见的 workflow 问题也计入。机器 ID 只出现在查看器详情和模型工具正文中。名称、状态和指标是分开的 `DisplayField`（`browser-chrome.ts` 中带 `state` 或 `tone` 的文本片段），状态色只作用于状态字段，名称中出现相同单词不会被染色。
 
 ### 布局
 
-1. 收集有行的分区，按 Goal → Tasks → Agents → Jobs → Workflows 排列，未列出的分区排在最后；分区内保持来源给出的顺序。
+1. 收集有行的分区，按 Goal → Tasks → Agents → Jobs → Workflows → Results 排列，未列出的分区排在最后；分区内保持来源给出的顺序。
 2. 分配行数：首选分区是选择状态下的选中分区，否则是可见的 Tasks；其余分区按各自最高的行优先级排序。排序后前 N 个分区（N 为预算行数）各得 1 行，首位分区再得到剩余的全部行，排在 N 之后的分区不显示。
 3. 每个分区按得到的行数 L 选择形式：
    - 选中行在本分区且 L=1：一行 `标题 [ ] Enter/Esc ↑N ↓N · 选中行`，空间不足时截短标题。
@@ -139,6 +140,8 @@ clamp(floor(H/2) − 1 − 3 − F, 0, ui.maxRows)
 - 目标摘要的内容、图标和计时由 goal 模块生成，见 [目标操作](../goal/operations.md#状态显示)。
 
 ### 计时刷新与格式
+
+`timeText` 按 `ui.timeZone`（默认 Pi 进程本地时区）显示 Suite 生成的绝对时间，格式 `YYYY-MM-DD HH:mm:ss UTC±HH:mm`，输入和监控记录保留毫秒。按时间点确定偏移；调度规则、原始记录与外部输出不做转换。
 
 Agents 与 Jobs 各用一个 `PresentationTicker`：存在活动对象且该分区不是 hidden 时，每秒刷新已有活动快照的时长，不重新扫描历史或计算归属。刷新不读历史文件或日志，不追加会话记录，不投递通知；分区隐藏、解绑或没有活动对象时停止。运行指标的其余更新来自 Manager 订阅。
 

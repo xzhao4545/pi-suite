@@ -14,7 +14,11 @@ export class StatusPublisher {
   private ownsGoal = true;
   private modes: Record<"goal" | "agents" | "jobs", DisplayMode> = { goal: "status", agents: "status", jobs: "status" };
 
-  constructor(private dock: Dock) {
+  constructor(private dock: Dock, pendingResults?: () => number) {
+    if (pendingResults) dock.register('results', { title: 'Results', rows: () => {
+      const count = this.ui && pendingResults();
+      return count ? [{ id: 'results', text: `${count} pending`, priority: 85, selectable: false }] : [];
+    } });
     dock.register("goal", { title: "Goal", rows: () => this.modes.goal === "dock" && this.goal
       ? [{ id: "goal", text: this.goal, priority: 90 }] : [] });
     for (const key of ["agents", "jobs"] as const) dock.register(key, { title: key === 'agents' ? 'Agents' : 'Jobs', rows: () => [

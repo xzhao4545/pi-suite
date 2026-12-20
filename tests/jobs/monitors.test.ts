@@ -133,7 +133,10 @@ test("a monitor event ends a wait on its own job; the read events are not delive
         assert.match(text, /#1 up: server listening on 8080/);
         return fauxAssistantMessage(fauxToolCall("job_read", { id, stream: "events" }));
       },
-      context => { assert.match(lastToolText(context), /#1 \S+ up stdout: server listening on 8080/); return fauxAssistantMessage(fauxToolCall("job_stop", { id })); },
+      context => {
+        assert.match(lastToolText(context), /#1 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} UTC[+-]\d\d:\d\d up stdout: server listening on 8080/);
+        return fauxAssistantMessage(fauxToolCall("job_stop", { id }));
+      },
       () => fauxAssistantMessage("done"),
     ]);
     await h.session.prompt("Start the server and wait until it is up"); await h.idle();

@@ -160,13 +160,13 @@ test('final Goal failure rings once and pending results join the next manual ret
     h.faux.setResponses([fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Request failed' }), ctx => {
       assert.match(JSON.stringify(ctx.messages), /Continue after this result/);
       assert.deepEqual(h.writes, [BEL]);
-      return fauxAssistantMessage('Continuation finished');
+      return complete(ctx);
     }]);
     await h.session.prompt('/goal Check delivery before explicit flush'); await h.idle();
     assert.equal(h.faux.state.callCount, 1); assert.deepEqual(h.writes, [BEL]);
     await h.session.prompt('/retry'); await h.idle();
     assert.equal(h.faux.state.callCount, 2); assert.deepEqual(h.writes, [BEL, BEL]);
-    assert.equal(h.goal()?.status, 'paused');
+    assert.equal(h.goal()?.status, 'completed');
   } finally { await h.dispose(); }
 });
 

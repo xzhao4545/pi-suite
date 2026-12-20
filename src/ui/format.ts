@@ -1,5 +1,21 @@
 const pad = (value: number): string => String(value).padStart(2, '0');
 
+const clock = (timeZone?: string) => new Intl.DateTimeFormat('en', {
+  timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'longOffset',
+});
+let display = clock();
+export function setDisplayTimeZone(timeZone?: string): void { display = clock(timeZone); }
+export function displayTimeZone(): string { return display.resolvedOptions().timeZone; }
+
+/** Ask ICU for the offset at this instant, not today's offset (repeated DST hours). */
+export function timeText(value: string | number, milliseconds = false): string {
+  const date = new Date(value);
+  const p = Object.fromEntries(display.formatToParts(date).map(({type, value}) => [type, value]));
+  const fraction = milliseconds ? `.${String(date.getUTCMilliseconds()).padStart(3, '0')}` : '';
+  return `${p.year.padStart(4, '0')}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}${fraction} UTC${p.timeZoneName.slice(3, 9) || '+00:00'}`;
+}
+
 /** Show only completed units so a live timer never advances early. */
 export function elapsedText(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);

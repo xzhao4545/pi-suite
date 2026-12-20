@@ -1,3 +1,4 @@
+import { timeText } from '../ui/format.ts';
 import { goalDuration, goalStateLabels, goalUserState, pauseLabels, type Goal, type Schedule } from './state.ts';
 
 export const GOAL_RESUME = 'pi-suite:goal-resume';
@@ -11,5 +12,5 @@ export function goalDetails(goal: Goal, schedule: Schedule, elapsedMs: number): 
     `Tokens: ${goal.usedTokens}${goal.budget ? `/${goal.budget}` : ' (no limit)'} · Turns: ${goal.turns} · Active elapsed: ${goalDuration(elapsedMs)}\n\n` +
     `Progress: ${goal.progress || 'not yet recorded'}${goal.error ? `\n\nError: ${goal.error}` : ''}` +
     `${reason?.automaticStop ? `\n\nAutomatic pause: ${pauseLabels[reason.automaticStop]}` : ''}` +
-    `${wait?.waiting ? `\n\nWaiting: ${wait.waiting}${wait.waitFor?.length ? ` · ${wait.waitFor.join(', ')}` : ''}${wait.resumeAt ? ` · until ${new Date(wait.resumeAt).toISOString()}` : ''}` : ''}`;
+    `${wait?.waiting ? `\n\nWaiting: ${wait.waiting}${wait.waitFor?.length ? ` · ${wait.waitFor.join(', ')}` : ''}${wait.resumeAt !== undefined ? ` · until ${timeText(wait.resumeAt)}` : ''}` : ''}`;
 }

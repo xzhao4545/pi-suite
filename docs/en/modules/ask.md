@@ -35,10 +35,10 @@ When the timer expires, the panel submits automatically. It uses your current se
 
 | Status | What happened | Effect |
 | --- | --- | --- |
-| `answered` | You submitted. | The model and goal continue. |
+| `answered` | You submitted. | The model continues the current turn, including any goal work already in progress. |
 | `skipped` | Esc on the question list, or the Skip action. Existing selections and drafts are returned; unanswered questions stay unanswered. | The model continues. This is not consent. |
 | `timed_out` | The idle timer expired and the panel submitted as described in [Timeout](#timeout). | The model continues with those answers. This is not consent. |
-| `cancelled` | The request was aborted, the session changed, or Pi reloaded. | The turn ends. An active goal pauses until your next message or `/goal resume`. |
+| `cancelled` | The request was aborted, the session changed, or Pi reloaded. | The turn ends. If it was working on a goal, the goal pauses. Use `/goal resume` to continue; an ordinary message does not resume it. |
 
 The tool result text starts with the status and lists each question with its chosen answer. `skipped` and `timed_out` results say `not consent`, so a skipped or timed-out answer cannot authorize a destructive action.
 

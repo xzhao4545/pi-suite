@@ -24,29 +24,37 @@
 
 | 用户状态 | 来源 |
 | --- | --- |
-| 进行中 | `active`，正在运行或已安排下一轮 |
-| 等待中 | `active`，等待用户、外部工作（`goal_wait`）或宿主（重试、压缩） |
-| 已暂停 | `paused` |
-| 已完成 | `completed` |
+| `Running`（进行中） | `active`，正在运行或已安排下一轮 |
+| `Waiting`（等待中） | `active`，等待用户、外部工作（`goal_wait`）或宿主（重试、压缩） |
+| `Paused`（已暂停） | `paused` |
+| `Completed`（已完成） | `completed` |
 
 ## 暂停原因与恢复
 
-暂停只停止自动续跑。用户发来的消息总是正常处理，见 [本轮权限](#本轮权限)。暂停原因决定用户的新消息是否同时恢复自动续跑：
+无论暂停原因，普通消息都只处理当次请求，不恢复目标，也不授予结案权限，见 [本轮权限](#本轮权限)。要继续未完成的目标，用 `/goal resume`；要开始新目标，用 `/goal <目标>`。只有 `request_failed` 允许通过匹配的请求重试恢复。
 
-| 原因（`reason.kind`） | 何时产生 | 用户新消息后 |
+| 原因（`reason.kind`） | 何时产生 | 恢复方式 |
 | --- | --- | --- |
 | `manual` | `/goal pause` | 保持暂停，需要 `/goal resume` |
 | `budget` | `usedTokens` 达到 `budget` | 保持暂停；先调高预算再 `/goal resume` |
 | `shutdown` | 退出 Pi 时目标未完成 | 保持暂停，需要 `/goal resume` |
 | `startup` | Pi 冷启动时目标未完成 | 保持暂停，需要 `/goal resume` |
 | `historical_stop`、`permission` | 从旧版本记录导入 | 保持暂停，需要 `/goal resume` |
-| `blocked` | `goal_blocked` | 恢复自动续跑 |
-| `request_failed` | 原生重试与[补充重试](../runtime/index.md#模型请求补充重试)均未继续，最终请求失败 | 恢复自动续跑 |
-| `no_tools`、`repeated_tools` | [自动停跑](context.md#自动停跑) | 恢复自动续跑，停跑计数清零 |
-| `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | 恢复自动续跑；`/goal edit <文本>` 同样恢复 |
-| `compaction_failed` | 压缩被取消或失败 | 恢复自动续跑 |
+| `blocked` | `goal_blocked` | 处理阻塞后 `/goal resume` |
+| `request_failed` | 原生重试与[补充重试](../runtime/index.md#模型请求补充重试)均未继续，最终请求失败 | `/goal resume` 或[重试匹配的失败请求](#失败请求重试) |
+| `no_tools`、`repeated_tools` | [自动停跑](context.md#自动停跑) | `/goal resume`，停跑计数清零 |
+| `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | `/goal resume`；`/goal edit <文本>` 保持暂停 |
+| `compaction_failed` | 压缩被取消或失败 | `/goal resume` |
 
-需要显式恢复的原因集合定义在 `src/goal/state.ts` 的 `requiresExplicitResume`。`/goal resume` 对任何原因都有效（预算耗尽除外），并清除原因、错误和等待，重置停跑计数。后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。
+`/goal resume` 对任何暂停原因都有效（预算耗尽除外），并清除原因、错误和等待，重置停跑计数。后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。
+
+### 失败请求重试
+
+同一运行中的原生重试、补充重试与 Responses 修复沿用本轮权限。只有获得 `execute` 的运行最终失败并暂停为 `request_failed`，才可通过 `/retry` 恢复目标。启用 `runtime.retryOnEmptyEnter` 后，空编辑器中的 Enter 走同一路径。
+
+- 在新运行首次生成目标说明前核对会话与分支绑定、失败的 assistant 消息 ID、目标 ID、`revision` 和暂停后的 `control`。仅错误文本相同或目标 ID 相同都不够。切换绑定、编辑、替换、清除目标或更新控制后，迟到的重试不能恢复目标。
+- 匹配时清除暂停与错误，更新控制版本，首个重试请求即持有 `execute`，不并行安排续跑。仍受预算约束；重试最终失败时按本次失败重新暂停。
+- 重试其他请求或被中止的请求不授予目标权限。通知即使来自目标启动的工作，也不能恢复暂停的目标；通知轮自身重试成功同样不能恢复。
 
 ## 本轮权限
 
@@ -54,11 +62,10 @@
 
 | `access` | 条件 | 可用的目标工具 |
 | --- | --- | --- |
-| `execute` | 目标 `active` | `goal_complete`、`goal_blocked`、`goal_wait` |
-| `complete` | 目标 `paused` 或 `completed`，且本轮由用户消息发起 | `goal_complete` |
-| `none` | 没有目标；或目标不是 `active`，且本轮不是用户发起（通知唤醒、其他扩展发起的运行） | 无 |
+| `execute` | 目标 `active` 且本轮获准执行目标，包括满足等待条件后的新运行和匹配的失败请求重试 | `goal_complete`、`goal_blocked`、`goal_wait` |
+| `none` | 没有目标；目标暂停或完成后的普通对话、通知等；`goal_wait` 期间的临时对话 | 无 |
 
-`access` 只约束目标工具，不限制普通工具。子代理会话不继承父会话的目标。`complete` 轮里模型照常处理用户消息，结束后不自动续跑。
+`access` 只约束目标工具，不限制普通工具。子代理会话不继承父会话的目标。`none` 轮不得根据历史目标说明推进或完成目标。运行中的 steer 和对 `ask_user` 的回答仍属于当前运行。
 
 目标工具调用时重新核对：目标 ID 与 `revision` 未变、会话绑定未撤销、请求未取消、目标控制没有被更新的 pause/resume/edit/clear 取代。任一不符返回 `STALE_BINDING`。`/goal resume` 递增内部控制计数，旧运行迟到的 aborted 结算因此不能把刚恢复的目标再次暂停。
 
@@ -68,7 +75,7 @@
 
 | 事件 | 处理 |
 | --- | --- |
-| 一轮正常结束，目标未完成 | 安排下一轮继续 |
+| 目标执行轮正常结束，目标未完成且没有等待 | 安排下一轮继续 |
 | `agent_end` 后原生或补充重试 | 进入 `waiting_host`，等最终结算，不另外安排继续 |
 | 重试耗尽，最终请求失败 | 在 `agent_settled` 时暂停为 `request_failed`，保存最终错误；`agent_before_settle` 只进入 `waiting_host` |
 | 手动或自动压缩成功 | `active` 目标继续：原本在等待的保持等待，否则安排下一轮（`willRetry` 时由宿主重试）；暂停的目标保持暂停 |
@@ -77,18 +84,18 @@
 | `ask_user` 返回 `skipped` | 目标保持 `active`，本轮继续；已有答案不代表同意 |
 | `ask_user` 返回 `timed_out` | 目标保持 `active`，自动答案作为推荐方案继续，不代表授权 |
 | `ask_user` 返回 `cancelled` | 暂停为 `cancelled`，`reason.wait` 记录等待用户 |
-
-中止结束的运行（含上表的 Esc 与询问取消）之后，通知随用户的下一条消息送达，见 [通知投递](../runtime/index.md#通知投递)。
-| `goal_wait` | `waiting_jobs`，外部事件或期限到达后继续 |
+| `goal_wait` | `waiting_jobs`；临时对话保留等待对象与期限。对话期间满足[等待条件](operations.md#模型工具)时，等宿主空闲后由新的 `execute` 运行继续 |
 | `/goal pause`、`goal_complete`、预算耗尽 | 暂停或完成；取消待交付的继续请求与等待期限 |
 | 退出 Pi（quit） | 未完成目标暂停为 `shutdown`，`previous` 保留原暂停原因；保留错误、进度、用量与耗时 |
 | Pi 冷启动 | 未完成目标暂停为 `startup`，不发请求、不安装期限 |
 | `/reload`、`/resume`、树切换 | 撤销旧绑定，重新读取同一会话的当前状态；目标不随所选历史回滚 |
 | `/new`、`/fork` | 新会话没有目标 |
 
+中止结束的运行（含上表的 Esc 与询问取消）之后，通知可随用户的下一条消息送达，但送达不恢复目标，见 [通知投递](../runtime/index.md#通知投递)。
+
 ## 用量、耗时与定时器
 
-- 预算只在设置后生效。`message_end` 把宿主报告的 `totalTokens`（含输入、输出与缓存）计入 `usedTokens`，完成审计轮也计入。修改目标文本后，原修订仍在途的响应继续计入，但不能覆盖暂停等已提交的状态。
+- 预算只在设置后生效。目标执行轮的 `message_end` 把宿主报告的 `totalTokens`（含输入、输出与缓存）计入 `usedTokens`，每次响应累加 `turns`。`none` 轮不计量。修改目标文本后，原修订仍在途的响应继续计入，但不能覆盖暂停等已提交的状态。
 - `elapsedMs` 用 `performance.now` 累计处于 `running` 的时间。等待、暂停与 Pi 未运行的时间不计入。TUI 中每秒刷新一次显示，刷新不写文件、不发请求。
 - 对已在执行且没有等待的目标重复 resume 不会排队新请求。只有无法原地接管时才安排一次新运行。
 - 自动继续请求使用固定请求 ID `goal:<ID>`，与其他通知合并；宿主已有的继续和待处理消息优先。

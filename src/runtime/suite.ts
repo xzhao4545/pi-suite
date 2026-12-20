@@ -5,6 +5,7 @@ import { registerRetryCommand, RETRY_TRIGGER } from './retry/command.ts';
 import { loadConfig } from './config.ts';
 import { SessionBinding } from './binding.ts';
 import { Notifications } from './notifications.ts';
+import { setDisplayTimeZone } from '../ui/format.ts';
 import { Dock } from '../ui/dock.ts';
 import { StatusPublisher } from '../ui/status.ts';
 import { AskManager, registerAsk } from '../ask/index.ts';
@@ -38,8 +39,8 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   };
   const binding = new SessionBinding();
   const dock = new Dock();
-  const status = new StatusPublisher(dock);
-  const notifications = new Notifications(pi, binding);
+  const notifications = new Notifications(pi, binding, () => dock.invalidate());
+  const status = new StatusPublisher(dock, () => notifications.pendingResults);
   // Disabled recovery must not load its protocol classifier or request-state machinery.
   // Enabled registration still completes before binding, so the first request is covered.
   const recovery = config.runtime.openAIResponsesAutoRecovery
@@ -174,6 +175,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     schedules?.stop(); ask?.cancel(); goal?.detach(); jobs?.detach(); workflows?.detach(); agents?.detach(); notifications.detach();
     binding.revoke();
     if (!firstBinding) config = loadConfig(ctx.cwd);
+    setDisplayTimeZone(config.ui.timeZone);
     const goalReason = firstBinding ? reason : "tree";
     firstBinding = false; cachedTypes = undefined;
     if (!use) use = await registerSessionUse(getAgentDir(), ctx);

@@ -12,7 +12,7 @@ export const notificationRenderer: MessageRenderer<NotificationDetails> = (messa
   if (details?.notificationVersion !== 1 || details.segments?.length !== blocks.length) return;
   const visible = blocks.flatMap((block, index) => {
     const segment = details.segments[index];
-    return segment.source === 'goal-continuation' ? [] : [{ block, view: segment.view }];
+    return segment.source !== 'event' || segment.hidden ? [] : [{ block, view: segment.view }];
   });
   // Only presentation is filtered. Leave image events to Pi instead of dropping their images here.
   if (visible.some(({ block }) => block.type !== 'text')) return;

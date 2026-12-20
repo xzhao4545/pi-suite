@@ -51,7 +51,7 @@ export async function showAgentJobs(ctx: ExtensionContext, deps: AgentJobViewer,
         first = undefined; measuredAt = performance.now();
         displayed = new Map(items.map(job => [job.id, job]));
         return items.map(job => ({ value: job.id, label: jobName(job),
-          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(timedJob(job, measuredAt), true) }));
+          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(timedJob(job, measuredAt), true, 'preview') }));
       },
     });
     if (selected === undefined) return;

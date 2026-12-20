@@ -7,7 +7,7 @@ function trigger(message: {customType: string; display: boolean; content: unknow
     message.customType === '__retry_trigger' && message.content === 'Retrying.');
 }
 
-/** A custom turn, not a new user instruction: retain tool results and don't resume a paused Goal. */
+/** The failed entry ID lets Goal distinguish its own retry from an unrelated request. */
 export function registerRetryCommand(pi: ExtensionAPI, expedite: () => boolean) {
   function retry(ctx: ExtensionContext, quiet = false): boolean {
     if (!ctx.hasPendingMessages() && expedite()) return true;
