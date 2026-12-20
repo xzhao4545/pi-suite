@@ -4,7 +4,7 @@
 
 ## 任务索引
 
-- 暂无待办。
+- [后台结果可见性与 Goal 失败恢复](notification-goal-recovery.md)
 
 ## 规则
 
