@@ -6,6 +6,7 @@ goal 模块为每个主会话保存一个持久目标。目标处于 active 且�
 
 - 开关：`modules.goal` 决定是否加载。
 - 显示：`goal.display` 为 `status`（默认，底部状态行）、`dock` 或 `hidden`。
+- 自动停跑：`goal.disableAutoStop` 默认为 `false`。在 `/suite` 或 `pi-suite.json` 中开启后执行 `/reload`，目标执行轮将[无限重试失败请求](./lifecycle.md#失败请求重试)，不因连续五轮缺少工具调用或重复工具活动而暂停。永久性错误和空转可能持续产生费用。
 - 源码：`src/goal/`；状态发布、会话绑定和继续请求使用公共 `src/runtime/` 与 `src/ui/`。
 
 | 页面 | 内容 |

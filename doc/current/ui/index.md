@@ -7,7 +7,7 @@
 | `Dock` | dock.ts、dock/ | 唯一常驻 widget，键为 `pi-suite:dock` |
 | `StatusPublisher` | status.ts | 写入 footer 状态槽位，提交 Agents/Jobs 的 Dock 行 |
 | `PresentationTicker` | ticker.ts | Dock 运行时间的每秒刷新 |
-| `elapsedText`、`countText`、`timeText` | format.ts | 运行时间与 token 数的紧凑格式、绝对时间的本地显示 |
+| `elapsedText`、`countText`、`displayClock`、`timeText` | format.ts | 运行时间与 token 数的紧凑格式、绝对时间的本地显示 |
 | `openReading` 等 | reading.ts | 阅读 overlay 的尺寸与页面交接 |
 | `DetailsView` | details.ts | 标题、滚动正文、底部信息与动作 |
 | `BrowserView` | browser.ts、browser-chrome.ts | 列表加详情的浏览器 |
@@ -141,7 +141,9 @@ clamp(floor(H/2) − 1 − 3 − F, 0, ui.maxRows)
 
 ### 计时刷新与格式
 
-`timeText` 按 `ui.timeZone`（默认 Pi 进程本地时区）显示 Suite 生成的绝对时间，格式 `YYYY-MM-DD HH:mm:ss UTC±HH:mm`，输入和监控记录保留毫秒。按时间点确定偏移；调度规则、原始记录与外部输出不做转换。
+`displayClock` 按 `ui.timeZone`（默认 Pi 进程本地时区）显示 Suite 生成的绝对时间，格式 `YYYY-MM-DD HH:mm:ss UTC±HH:mm`，输入和监控记录保留毫秒。按时间点确定偏移；调度规则、原始记录与外部输出不做转换。
+
+每个会话的 Dock 与工具 renderer 使用同一显示时钟，不修改进程时区。绑定前按当前 renderer 收到的工作目录读取历史显示配置；子代理执行时使用准入配置，查看子代理历史时使用查看者的时区。`job_read` 的 `input`、`events` 页在 details 中记录完整时间字段的文本位置和原始时间点。重放只重绘这些字段，不重读日志、不重新搜索，也不改变原始字节偏移、命中行或用户和检测器文本。
 
 Agents 与 Jobs 各用一个 `PresentationTicker`：存在活动对象且该分区不是 hidden 时，每秒刷新已有活动快照的时长，不重新扫描历史或计算归属。刷新不读历史文件或日志，不追加会话记录，不投递通知；分区隐藏、解绑或没有活动对象时停止。运行指标的其余更新来自 Manager 订阅。
 

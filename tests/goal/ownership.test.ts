@@ -59,13 +59,35 @@ test('temporary chats have no Goal tools; explicit resume preserves idempotent c
     await g.messageEnd(usage, ctx); assert.equal(g.goal!.status, 'paused');
     await assert.rejects(g.complete(id, 'Unrelated work', ctx), { code: 'STALE_BINDING' });
     assert.equal(g.goal!.turns, 0);
-    assert.equal(await g.resume(), 'resumed_in_place');
+    assert.equal(await g.resume(), 'waiting_host');
+    await assert.rejects(g.complete(id, 'Late tool', ctx), { code: 'STALE_BINDING' });
+    await assert.rejects(g.wait(id, 'Late wait', undefined, ctx), { code: 'STALE_BINDING' });
+    await assert.rejects(g.block(id, 'Late block', 'Evidence', ctx), { code: 'STALE_BINDING' });
+    await g.messageEnd(usage, ctx); assert.equal(g.goal!.turns, 0);
+    await g.settled(false); await run(false);
     assert.equal(await g.complete(id, 'Verified existing work', ctx), true);
     const at = g.goal!.completedAt;
     assert.equal(await g.complete(id, 'Do not replace evidence', ctx), false);
     assert.equal(g.goal!.completedAt, at); assert.equal(g.goal!.progress, 'Verified existing work');
     assert.equal(notifications.has(sessionId, `goal:${id}`), false);
     await g.settled(false); await assert.rejects(g.complete(id, 'Expired', ctx), { code: 'STALE_BINDING' });
+  } finally { g.detach(); }
+});
+
+test('a held deadline wake survives a side request retry and a new ordinary message', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const { g, ctx, run, notifications, sessionId } = fixture();
+  try {
+    await g.start('Waiting', ctx); await run();
+    await g.wait(g.goal!.id, 'Deadline', 100, ctx); await g.settled(false);
+    await run(); t.mock.timers.tick(150);
+    g.endRun('Side failure', 'side'); await g.settled(false);
+    assert.equal(await g.beforeStart('custom', 'side'), false);
+    await g.settled(false); await run();
+    assert.equal(g.contextView(ctx), undefined); assert.equal(notifications.beforeStart(true), undefined);
+    assert.ok(notifications.has(sessionId, `goal:${g.goal!.id}`));
+    await g.settled(false); assert.equal(await g.beforeStart('notification'), true);
+    assert.equal(g.goal!.waiting, undefined);
   } finally { g.detach(); }
 });
 

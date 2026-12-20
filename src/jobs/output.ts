@@ -1,6 +1,6 @@
-import { fileSource, readBounded, boundedText, READ_LIMITS, type ReadPage, type ReadRequest } from '../runtime/read.ts';
+import { fileSource, joinPage, readBounded, boundedText, READ_LIMITS, type PageText, type ReadPage, type ReadRequest } from '../runtime/read.ts';
 import { ToolError } from '../runtime/errors.ts';
-import { timeText } from '../ui/format.ts';
+import { timeText, type DisplayClock } from '../ui/format.ts';
 import { sanitizeText } from '../runtime/text.ts';
 import type { JobReader } from './control.ts';
 import type { InputRecord, JobSummary, Stream } from './types.ts';
@@ -11,29 +11,31 @@ import { passwordSafeSource } from './terminal/read.ts';
 export function streamsOf(job: JobSummary): Stream[] {
   return [...job.mode === 'pty' ? ['output'] as const : ['stdout', 'stderr'] as const, 'input', ...job.monitor ? ['events'] as const : []];
 }
-function renderEvents(raw: string): string {
-  return raw.split('\n').map(line => {
-    if (!line.trim()) return line;
-    let event: MonitorEvent;
-    try { event = JSON.parse(line); } catch { return line; }
-    return `#${event.eventId} ${timeText(event.at, true)} ${event.triggerId} ${event.stream}: ${sanitizeText(event.lineOrDiff)}${event.detectorError ? ` · detector failed: ${event.detectorError}` : ''}`;
-  }).join('\n');
+function records(raw: string, stream: 'input' | 'events', clock: DisplayClock): PageText {
+  return joinPage(raw.split('\n').map((line): PageText => {
+    if (!line.trim()) return {text: line};
+    let record: InputRecord | MonitorEvent;
+    // Raw byte windows can begin or end inside a JSONL record. Leave fragments literal.
+    try { record = JSON.parse(line); } catch { return {text: line}; }
+    const stamp = clock(record.at, true);
+    if (stream === 'events') {
+      const event = record as MonitorEvent, prefix = `#${event.eventId} `;
+      return {text: `${prefix}${stamp} ${event.triggerId} ${event.stream}: ${sanitizeText(event.lineOrDiff)}${event.detectorError ? ` · detector failed: ${event.detectorError}` : ''}`,
+        times: [[prefix.length, prefix.length + stamp.length, event.at]]};
+    }
+    const input = record as InputRecord;
+    return {text: `${stamp} ${input.source} ${input.kind} ${input.sensitive ? '[sensitive input sent]' : JSON.stringify(input.text ?? '')}`,
+      times: [[0, stamp.length, input.at]]};
+  }));
 }
-export function renderInput(raw: string): string {
-  return raw.split('\n').map(line => {
-    if (!line.trim()) return line;
-    let record: InputRecord;
-    try { record = JSON.parse(line); } catch { return line; }
-    return `${timeText(record.at, true)} ${record.source} ${record.kind} ${record.sensitive ? '[sensitive input sent]' : JSON.stringify(record.text ?? '')}`;
-  }).join('\n');
-}
+export function renderInput(raw: string, clock = timeText): string { return records(raw, 'input', clock).text; }
 
 /** One log reader for tools, viewers and settlement previews; all offsets remain raw bytes. */
-export async function readJobLog(manager: Pick<JobReader, 'logPath'>, job: JobSummary, requested: Stream | undefined, request: ReadRequest): Promise<ReadPage & {stream: Stream}> {
+export async function readJobLog(manager: Pick<JobReader, 'logPath'>, job: JobSummary, requested: Stream | undefined, request: ReadRequest, clock = timeText): Promise<ReadPage & {stream: Stream}> {
   const stream = requested ?? (job.mode === 'pty' ? 'output' : 'stdout'), streams = streamsOf(job);
   if (!streams.includes(stream)) throw new ToolError('UNSUPPORTED_STREAM', `${job.id} has streams ${streams.join(', ')}`, job.id);
   const pty = job.mode === 'pty' && stream === 'output';
-  const render = stream === 'input' ? renderInput : stream === 'events' ? renderEvents : pty ? normalizeVisibleText : sanitizeText;
+  const render = stream === 'input' || stream === 'events' ? (raw: string) => records(raw, stream, clock) : pty ? normalizeVisibleText : sanitizeText;
   const raw = await fileSource(manager.logPath(job, stream)), source = pty ? passwordSafeSource(raw) : raw;
   try {
     const page = await readBounded(source, request, render);

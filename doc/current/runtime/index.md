@@ -43,7 +43,7 @@
   "runtime": { "fallbackRetry": true, "retryOnEmptyEnter": false, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
-  "goal": { "display": "status" },
+  "goal": { "display": "status", "disableAutoStop": false },
   "tasks": { "reminders": true },
   "notify": { "enabled": true },
   "agents": { "display": "status", "maxConcurrent": 10, "maxConcurrentForeground": 0, "maxDepth": 3, "persistSessions": true,
@@ -74,6 +74,7 @@
 | `ask.timeout` | 600000 | 用户空闲多久后询问超时，整数毫秒 0–2147483647；0 不设期限 |
 | `ask.historyKey` | ctrl+h | 询问历史键 |
 | `goal.display`、`agents.display`、`jobs.display` | status | status、dock 或 hidden；不接管 footer |
+| `goal.disableAutoStop` | false | 仅目标执行轮[无限重试模型请求](#模型请求补充重试)，并关闭[五轮自动停跑](../goal/context.md#自动停跑) |
 | `tasks.reminders` | true | 任务提醒，见 [任务操作](../tasks/operations.md) |
 | `notify.enabled` | true | 窗口确认在后台时，等待用户的时刻（回复结束或 `ask_user` 表单出现）写一次 BEL；如何提示由终端自己的响铃设置决定 |
 | `jobs.detachKey` | ctrl+] | 终端视图：离开视图。默认避开 tmux 前缀 Ctrl+B |
@@ -191,13 +192,15 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 
 ### 模型请求补充重试
 
-`runtime/retry/index.ts` 在主会话（含 Goal）和每个 child 内分别计数。`runtime.fallbackRetry` 默认开启，修改后 `/reload` 生效。读取 `pi.getSettings().retry`，用 `SettingsManager` 补齐 Pi 默认值，遵守 `enabled` 和 `maxRetries`。只处理 assistant 的 `stopReason: error`，不按语言、状态码或错误类型补充分类。认证、额度等持久错误也会消耗重试次数。
+`runtime/retry/index.ts` 在主会话（含 Goal）和每个 child 内分别计数。`runtime.fallbackRetry` 默认开启，修改后 `/reload` 生效。常规补充重试读取 `pi.getSettings().retry`，用 `SettingsManager` 补齐 Pi 默认值，遵守 `enabled` 和 `maxRetries`。只处理 assistant 的 `stopReason: error`，不按语言、状态码或错误类型补充分类。认证、额度等持久错误也会消耗重试次数。
 
 - `turn_end` 记录失败源 ID，按连续失败次数计算下一次补充重试，成功响应、实际送达的 user 消息（`message_end`）或最终结算清零。原生重试后错误格式改变时，已发生的失败计入补充重试上限。Pi 自行管理原生计数器，错误类型交替时总请求次数可能超过 `1 + maxRetries`。
-- `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和倒计时。Pi 原生可重试错误（包括耗尽或取消）、上下文超限、Responses 专项修复和已排队输入优先。steer 或 follow-up 排队后结束补充等待，Esc 或 Goal 中止取消等待。
+- `agent_end` 仍有可取消的 `ctx.signal`，在此用 Pi `retryDelayMs` 计算指数退避并等待，状态栏显示次数和倒计时。Pi 原生重试、上下文超限处理、Responses 专项修复和已排队输入优先。常规补充重试不接续已耗尽或取消的原生重试。steer 或 follow-up 排队后结束补充等待，Esc 或 Goal 中止取消等待。
 - `agent_before_settle` 只在宿主没有继续、没有待处理消息、失败源仍可见时追加 `context_edit`，从模型输入中省略本次失败并请求一次继续。历史保留原始错误，不新增用户消息、不重新执行已有工具调用。Goal 保持同一次运行的权限，最终结算时才按失败暂停。
 
-主会话始终注册 `/retry`（`runtime/retry/command.ts`）。补充退避中立即使用已安排的一次尝试。其他忙碌状态或输入已排队时拒绝启动。空闲时检查当前分支最后一条非系统消息，只有失败或中止的 assistant 才可重试。命令以空内容 `pi-suite:retry-trigger` 发起 custom 轮，解除通知等待。仅[匹配的失败请求](../goal/lifecycle.md#失败请求重试)恢复目标执行权限。`context` 和压缩准备过滤触发消息，`turn_end` 通过 `context_edit` 从模型输入中省略触发消息和对应失败响应。历史 `__retry_trigger` 仅在隐藏且正文为 `Retrying.` 时匹配。原始会话记录保留。
+`goal.disableAutoStop: true` 仅适用于持有 `execute` 的主会话目标执行轮，不适用于 `none` 轮或 child。Pi 原生重试优先；Pi 不重试或次数耗尽后，套件仍无限重试模型请求错误，不受 `retry.enabled: false`、`maxRetries` 或 `runtime.fallbackRetry: false` 限制。套件按 Pi 的 `baseDelayMs` 和 `maxAgentDelayMs` 指数退避，等待下限为 250 毫秒。永久性错误也会反复请求，可能持续产生费用。[目标停止与等待条件](../goal/lifecycle.md#失败请求重试)仍然有效。
+
+主会话始终注册 `/retry`（`runtime/retry/command.ts`）。套件退避中（包括目标无限重试）立即使用已安排的一次尝试，不跳过 Pi 原生退避。其他忙碌状态或输入已排队时拒绝启动。空闲时检查当前分支最后一条非系统消息，只有失败或中止的 assistant 才可重试。命令以空内容 `pi-suite:retry-trigger` 发起 custom 轮，解除通知等待。仅[匹配的失败请求](../goal/lifecycle.md#失败请求重试)恢复目标执行权限。`context` 和压缩准备过滤触发消息，`turn_end` 通过 `context_edit` 从模型输入中省略触发消息和对应失败响应。历史 `__retry_trigger` 仅在隐藏且正文为 `Retrying.` 时匹配。原始会话记录保留。
 
 ### 通知投递
 
@@ -206,7 +209,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 - 消息按主会话 ID 排队，同一请求 ID 的未投递消息被新消息替换。非当前会话的消息保留到该会话重新绑定。
 - 询问与目标详情打开期间持有阻塞令牌（`hold()`），暂不投递。
 - Goal 通过 `setAdmission` 根据队列中的请求 ID 和投递时机决定能否唤醒模型。结算时先核对本轮能否[承接目标续跑](../goal/context.md#自动续跑请求)，再取走批次并执行送达回调。自动运行中的目标会暂缓通知（等待用户，或 `goal_wait` 指定的对象都未结算）。暂停、完成或没有目标时通知照常投递，唤醒轮的目标 `access` 为 `none`，不恢复目标。
-- 等待用户：运行以中止结束（`agent_settled` 的 `aborted`，包括 Esc、询问被取消和程序化中止）后，所有模块的通知都不再唤醒模型，`flush` 与轮次结算都不投递；排队、同 ID 替换、撤销和消费照常。直接子代理提问（`agent:<id>:<runId>:ask`）例外，会连同整批通知唤醒模型，但这次唤醒不解除等待。下一条用户消息在 `before_agent_start` 解除等待，把整批通知作为该请求的附加消息送达，不另起一轮；通知 handler 注册在 Goal 生命周期之后，Goal 先判定本轮权限，再判断准入；普通输入不恢复目标或解除 `goal_wait`。运行中插入的用户消息（steer、follow-up）在其 user message 的 `message_end` 解除等待；只入队后被取消的消息、斜杠命令和扩展 custom 消息不解除。`/goal resume`、`/goal <目标>` 以及安排了续跑的 `/goal edit <文本>` 也解除等待。Goal 控制命令为续跑新目标或新修订而中止旧运行时，该中止不进入等待（`GoalManager.continuingAfterAbort`）；`/goal pause`、`/goal clear` 和预算耗尽的中止仍进入等待。
+- 等待用户：运行以中止结束（`agent_settled` 的 `aborted`，包括 Esc、询问被取消和程序化中止）后，所有模块的通知都不再唤醒模型，`flush` 与轮次结算都不投递；排队、同 ID 替换、撤销和消费照常。直接子代理提问（`agent:<id>:<runId>:ask`）例外，会连同整批通知唤醒模型，但这次唤醒不解除等待。下一条用户消息在 `before_agent_start` 解除等待，把整批通知作为该请求的附加消息送达，不另起一轮；通知 handler 注册在 Goal 生命周期之后，Goal 先判定本轮权限，再判断准入；普通输入不恢复目标或解除 `goal_wait`。运行中插入的用户消息（steer、follow-up）在其 user message 的 `message_end` 解除等待；只入队后被取消的消息、斜杠命令和扩展 custom 消息不解除。`/goal resume`、`/goal <目标>` 以及安排了续跑的 `/goal edit <文本>` 也解除等待。Goal 控制命令为续跑新目标或新修订而中止旧运行时，该中止不进入等待（`GoalManager.continuingAfterAbort`）；临时对话取消也不能让已排队的独立 Goal 续跑等待用户输入。`/goal pause`、`/goal clear` 和预算耗尽的中止仍进入等待。
 - 等待状态写入当前分支的 custom entry `pi-suite:await-user`（`data: { waiting }`），不进入模型上下文。绑定会话时取分支上最后一条该标记或用户消息：用户消息表示不等待，标记按 `waiting` 判断。因此状态在 `/reload`、重启和树切换后保持，各分支互不影响。
 
 投递时机：
@@ -214,7 +217,7 @@ agents 和 workflow 的 owner（持有运行中 child 和 workflow 的对象）�
 1. 主会话和子代理的 `turn_end`：响应成功且未中止，工具执行后会自然继续、有排队的用户消息或已有 `continue` 时，将获准投递的通知追加到已有 `entries` 后，不额外请求继续。`tool_execution_end` 记录工具的 `terminate`；所有调用都终止时（如 `goal_wait`）不能仅凭有工具结果就认定会继续。含 Goal 续跑的批次留给结算处理。
 2. 轮次结算（`agent_before_settle`）：先计算 Responses 修复或补充重试，再交给 Goal，最后由通知处理。outcome 为 completed、宿主没有已安排的继续、也没有待处理消息时，把合并消息追加到原有 entries 之后，请求继续一次；Suite 已安排修复或补充重试时，普通通知也可以随该请求送达，含 Goal 续跑的批次仍需等待。
 3. 空闲投递（`flush`）：通知入队、解除阻塞和 `agent_settled` 中 Goal 确认最终结果后均尝试投递。当前绑定存在、无阻塞令牌、宿主 idle 且没有待处理消息、Goal 允许时，以 followUp 发送一条消息并触发新一轮。
-4. 会话绑定时先用 `hold()` 合并各执行模块恢复的结果。请求最终失败时，将当时仍排队的通知标为暂缓，避免空闲投递立即重启失败请求。下一条用户输入、手动重试或新到事件可带走整批通知。
+4. 会话绑定时先用 `hold()` 合并各执行模块恢复的结果。请求最终失败时，通常将当时仍排队的通知标为暂缓，避免空闲投递立即重启失败请求。下一条用户输入、手动重试或新到事件可带走整批通知。临时对话的失败不暂缓已排队的 Goal 唤醒，也不把目标权限交给临时对话或其重试。
 5. 手动压缩和树切换：Pi 1.5.0 在 busy 标记清除前就发出这两个成功事件，所以此时若有待投递消息，每 25 ms 检查一次 idle，绑定变化后停止。
 
 ### 通知消息格式

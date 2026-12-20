@@ -151,7 +151,7 @@ test('a running Goal can be replaced without waiting for another user message', 
   } finally { release.resolve(); await h.dispose(); }
 });
 
-test('resume during a paused custom retry steers execute before the next request and restores automatic work', { timeout: 15000 }, async () => {
+test('resume during a paused custom retry starts one independent execution after the retry', { timeout: 15000 }, async () => {
   let starts = 0;
   const h = await host({ extend: pi => { pi.on('before_agent_start', () => { starts++; }); } });
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
@@ -161,8 +161,9 @@ test('resume during a paused custom retry steers execute before the next request
       fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Request failed' }),
       async context => {
         views.push(goalView(context)); started.resolve(); await release.promise;
-        return fauxAssistantMessage('Handled the notification');
+        return fauxAssistantMessage(fauxToolCall('goal_complete', {goalId: goalId(context), summary: 'Late completion'}));
       },
+      context => { views.push(goalView(context)); return fauxAssistantMessage('Handled the rejected tool'); },
       context => { views.push(goalView(context)); return fauxAssistantMessage('More work remains'); },
       context => fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(context), reason: 'External work' })),
     ]);
@@ -171,14 +172,16 @@ test('resume during a paused custom retry steers execute before the next request
     await started.promise;
     await h.session.prompt('/goal resume'); await h.session.prompt('/goal resume');
     release.resolve(); await retry; await h.idle();
-    assert.deepEqual(views.map(v => [v.status, v.access, v.control]), [['paused', 'none', 2], ['active', 'execute', 3]]);
-    assert.equal(starts, 2, 'the retry takes over without a new host run');
-    assert.equal(h.goal()?.waiting, 'jobs'); assert.equal(h.faux.state.callCount, 4);
-    assert.equal(h.goal()?.turns, 4, 'metering resumes at takeover');
+    const late = h.session.messages.find(m => m.role === 'toolResult' && m.toolName === 'goal_complete');
+    assert.ok(late?.role === 'toolResult' && late.isError);
+    assert.deepEqual(views.map(v => [v.status, v.access, v.control]), [['paused', 'none', 2], ['paused', 'none', 2], ['active', 'execute', 3]]);
+    assert.equal(starts, 3, 'only one new host run for both resume commands');
+    assert.equal(h.goal()?.waiting, 'jobs'); assert.equal(h.faux.state.callCount, 5);
+    assert.equal(h.goal()?.turns, 3, 'the outstanding retry is never metered');
   } finally { release.resolve(); await h.dispose(); }
 });
 
-test('resuming a temporary chat grants execute on its next request without a separate Goal wake', { timeout: 15000 }, async () => {
+test('resuming a temporary chat grants execute only to a fresh Goal run across compaction', { timeout: 15000 }, async () => {
   const h = await host({ compact: true, keepRecentTokens: 0, contextWindow: 12000, reserveTokens: 2000, extend: pi => {
     pi.on('session_before_compact', event => ({ compaction: { summary: 'Compacted safely',
       firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore } }));
@@ -200,7 +203,7 @@ test('resuming a temporary chat grants execute on its next request without a sep
     }, context => {
       assert.equal(goalView(context).access, 'execute');
       assert.ok(compacted, 'the threshold compaction runs before the resumed request');
-      assert.equal(starts, 2, 'the resumed request belongs to the same low-level run');
+      assert.equal(starts, 3, 'the resumed request has a new low-level run');
       return wait(context);
     }]);
     await h.session.prompt('/goal Audit and continue'); await h.idle();

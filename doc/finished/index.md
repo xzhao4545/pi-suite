@@ -6,6 +6,7 @@
 
 以下 patched 宿主 UI/入口记录保留迁移前开发依赖组合的审计与验收细节，不作为现状或消费者安装证明。U1/T1/M1、净化及三组补丁清理已实施，当前官方未修改 Pi 1.5.0 的加载/运行范围见 [官方 Pi 插件兼容实施](./pi-suite/official-pi-compatibility/index.md)；消费者安装按用户指示 [延期](./pi-suite/official-pi-compatibility/index.md#状态与执行权限)，未实际 npm 发布。
 
+- [Goal 运行隔离、持续重试与时间回放](./goal-retry-isolation.md) — 独立唤醒、可选持续重试、会话时区与结构化日志回放。
 - [后台结果可见性与 Goal 失败恢复](./notification-goal-recovery.md) — 运行中展示结果、临时对话隔离、匹配请求恢复与英文状态。
 - [本地时间显示](./local-time-display.md) — 统一绝对时间显示、时区配置和调度边界。
 - [手动重试与运行内恢复](./pi-suite/goal/request-retry-coordination.md) — `/retry`、可中断退避、子代理运行内重试与通知协调。

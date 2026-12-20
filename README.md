@@ -29,7 +29,7 @@ The package ships two skills: `pi-suite-jobs` teaches the model to run commands 
 
 `/goal <objective>` sets one objective for the session. The model keeps working across turns until it completes the goal with evidence (`goal_complete`), reports a blocker (`goal_blocked`), or you pause it. `--tokens 100k` sets an optional token budget. `goal_wait` lets the model wait for jobs, subagents and workflows while you keep chatting. Your messages leave the wait and its deadline intact.
 
-Ordinary chat cannot resume or complete a paused goal and does not count toward a paused or completed goal's usage. Use `/goal resume` to continue or `/goal <objective>` to start a new goal.
+Ordinary chat cannot resume or complete a paused goal and does not count toward a paused or completed goal's usage. Use `/goal resume` to continue or `/goal <objective>` to start a new goal. During a side chat, `/goal resume` shows `Goal resumed · waiting` and starts a separate run when Pi is idle. The chat gets no goal tools and does not count toward goal usage.
 
 ### Agents
 
@@ -92,7 +92,7 @@ When an agent finishes its work and the terminal is not in the foreground, a rem
 | Command | What it does |
 | --- | --- |
 | `/goal [--tokens 100k] <objective>` | Starts a goal. `/goal status`, `edit`, `pause`, `resume` and `clear` show, change, pause, resume or clear it. |
-| `/retry` | Retries a failed or interrupted request or skips fallback backoff. It [resumes a paused goal](docs/en/modules/goal.md#pausing-and-resuming) only when retrying the exact failure that paused it. |
+| `/retry` | Retries a failed or interrupted request or skips the suite's retry delay. It [resumes a paused goal](docs/en/modules/goal.md#pausing-and-resuming) only when retrying the exact failure that paused it. |
 | `/tasks [group ID]` | Browse the task list, optionally opening one group. |
 | `/jobs [finished\|all] [workspace]` | Browse jobs, read logs, or take over a PTY with `i`. Lists active jobs of this session by default. |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | Browse subagent runs, transcripts, types, schedules and workflows; `/subagents workspace [...]` covers the whole workspace. |
@@ -110,6 +110,7 @@ No configuration is required. Optional settings live in `~/.pi/agent/pi-suite.js
 | `ui.maxRows` | `12` | Maximum rows the Dock uses. |
 | `ui.highlightBuiltinCommands` | `true` | Highlight commands in Pi's built-in `bash`/`powershell` calls. |
 | `ask.timeout` | `600000` | Default `ask_user` idle timeout in ms; `0` waits forever. |
+| `goal.disableAutoStop` | `false` | Only while executing a goal, [retry failed model requests indefinitely](docs/en/configuration.md#model-request-retries) and skip pauses for missing or repeated tool activity. Permanent errors and loops can keep incurring costs. |
 | `goal.display`, `agents.display`, `jobs.display` | `status` | Show the summary in the footer status, the Dock, or nowhere. |
 | `tasks.reminders` | `true` | Remind the model when it has not updated tasks for several turns. |
 | `notify.enabled` | `true` | Enable notifications. |

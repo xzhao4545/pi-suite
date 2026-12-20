@@ -1,6 +1,7 @@
 import { Type, type TSchema, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import type { EntryRenderer, ExtensionAPI, MessageRenderer, ToolDefinition, ToolRenderers } from '@earendil-works/pi-coding-agent';
+import type { DisplayClock } from '../ui/format.ts';
 import { READ_LIMITS } from './read.ts';
 import { ToolError } from './errors.ts';
 
@@ -15,13 +16,15 @@ export const objectId = (prefix: 'job' | 'agent' | 'run' | 'wf', example: string
 export const WAIT_ID_PATTERN = '^(?:(?:job|agent)_[a-f0-9]{8}|wf_[a-f0-9]{12})$';
 
 // Child and main sessions may give the same name different renderers; scope lookup to their API.
-type Renderers = { tools: Map<string, ToolRenderers>; messages: Map<string, MessageRenderer>; entries: Map<string, EntryRenderer> };
+type Renderers = { clock?: DisplayClock; tools: Map<string, ToolRenderers>; messages: Map<string, MessageRenderer>; entries: Map<string, EntryRenderer> };
 const renderers = new WeakMap<ExtensionAPI, Renderers>();
 function rendererRegistry(pi: ExtensionAPI): Renderers {
   let registry = renderers.get(pi);
   if (!registry) { registry = { tools: new Map(), messages: new Map(), entries: new Map() }; renderers.set(pi, registry); }
   return registry;
 }
+export function bindRendererClock(pi: ExtensionAPI, clock: DisplayClock | undefined): void { rendererRegistry(pi).clock = clock; }
+export const rendererClock = (pi: ExtensionAPI) => renderers.get(pi)?.clock;
 export const toolRenderer = (pi: ExtensionAPI, name: string): ToolRenderers | undefined => renderers.get(pi)?.tools.get(name);
 export function customRendererLookup(pi: ExtensionAPI) {
   return {

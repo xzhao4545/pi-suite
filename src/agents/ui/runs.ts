@@ -106,7 +106,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
             if (active(record.state)) liveRows.add(record.runId);
             return { value, label: name(record),
               search: `${record.id} ${runs.map(run => run.runId).join(' ')} ${record.name} ${record.type} ${record.state} ${record.model} ${record.prompt} ${runs.length > 1 ? runs.at(-1)!.prompt : ''}`,
-              details: () => agentDetails(liveView(record), undefined, readonly(record), runs) };
+              details: () => agentDetails(liveView(record), undefined, readonly(record), runs, dock.clock) };
           });
           ticking = liveRows.size > 0;
           return items;
@@ -135,7 +135,7 @@ export async function showRuns(ctx: ExtensionContext, deps: SubagentsDeps, state
       try {
         if (action === 'transcript' && record.state === 'queued') action = 'details';
         if (action === 'transcript') await showAgent(ctx, agents, dock, record.id, record.runId, config, readonly(record), jobs, exit);
-        else if (action === 'details') await showDetails(ctx, dock, record.name, agentDetails(record, undefined, readonly(record), displayed.get(selected)), 'text', exit);
+        else if (action === 'details') await showDetails(ctx, dock, record.name, agentDetails(record, undefined, readonly(record), displayed.get(selected), dock.clock), 'text', exit);
         else if (action === 'runs') await openList(browseState(), record.id);
         else await performAgentAction(action, ctx, agents, record.id, record.runId, readonly(record), config, jobs, exit);
       } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }

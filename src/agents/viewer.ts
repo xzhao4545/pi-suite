@@ -51,7 +51,7 @@ export async function showAgentJobs(ctx: ExtensionContext, deps: AgentJobViewer,
         first = undefined; measuredAt = performance.now();
         displayed = new Map(items.map(job => [job.id, job]));
         return items.map(job => ({ value: job.id, label: jobName(job),
-          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(timedJob(job, measuredAt), true, 'preview') }));
+          search: `${job.id} ${jobName(job)} ${job.state} ${job.command} ${job.cwd}`, details: () => jobDetailView(timedJob(job, measuredAt), true, 'preview', deps.viewer.dock.clock) }));
       },
     });
     if (selected === undefined) return;
@@ -152,7 +152,12 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
     let action: 'model' | 'jobs' | 'details' | undefined;
     try {
       await openReading<void>(ctx, (tui, theme, keys, done) => {
-        const body = content ??= new Transcript(tui, get().record.cwd, name => get().run?.renderers?.get(name) ?? agents.renderer(name), { theme, ...lookup });
+        // A retained child renderer has its admission-time zone, even after /reload.
+        // Use the viewing session for dated Suite cards; keep child-specific tools (e.g. Ask parent).
+        const body = content ??= new Transcript(tui, get().record.cwd, name => {
+          const child = get().run?.renderers?.get(name);
+          return child && !['agent_start', 'agent_get', 'job_get', 'job_read'].includes(name) ? child : agents.renderer(name);
+        }, { theme, ...lookup });
         const view = new DetailsView(tui, () => '', body, done, [
           { key: 'c', label: 'Model / thinking', available: canEditModel, run: () => { action = 'model'; done(); } },
           { key: 'm', label: 'Message', available: canMessage, input: () => agentMessage(ctx, agents, id, runId, readonly, config,
@@ -201,7 +206,7 @@ async function readAgent(ctx: ExtensionContext, agents: Pick<AgentsModule, 'mana
     if (!action || navigation.closed) return;
     // Only navigation hands off focus. Keep the reader and its run lease across nested pages.
     try {
-      if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}, false, group), 'text', navigation);
+      if (action === 'details') await showDetails(ctx, dock, 'Subagents ▸ Details', agentDetails(get().record, {readonly, canMessage: canMessage(), canStop: canStop()}, false, group, dock.clock), 'text', navigation);
       else await performAgentAction(action, ctx, agents, id, runId, readonly, config, jobs, navigation);
     } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), 'error'); }
   } } finally { unsubscribe(); unsubscribeOutput?.(); release(); }

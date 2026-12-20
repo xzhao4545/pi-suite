@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -70,6 +71,32 @@ test('goal_wait resumes for the first listed settlement and batches unrelated re
     assert.match(response, new RegExp(`^Not waiting: already settled \\(${fast}\\)`));
     assert.equal(h.faux.state.callCount, 4); assert.equal(h.goal()?.turns, 3); assert.equal(h.goal()?.status, 'completed');
   } finally { await h.dispose(); }
+});
+
+test('a deadline during a failed or aborted side chat wakes one fresh authorized request', { timeout: 15000 }, async () => {
+  for (const outcome of ['error', 'abort']) {
+    const h = await host();
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const access: string[] = [];
+    try {
+      h.faux.setResponses([
+        ctx => fauxAssistantMessage(fauxToolCall('goal_wait', {goalId: goalId(ctx), reason: 'Deadline', resumeAfterMs: 250})),
+        async ctx => {
+          access.push(goalView(ctx).access); started.resolve(); await release.promise;
+          return fauxAssistantMessage('', {stopReason: 'error', errorMessage: 'Temporary failure'});
+        },
+        ctx => { access.push(goalView(ctx).access); return complete(ctx); },
+      ]);
+      await h.session.prompt('/goal Verify work'); await h.idle();
+      const side = h.session.prompt('Side question'); await started.promise;
+      await sleep(h.goal()!.resumeAt! - Date.now() + 30);
+      assert.equal(h.goal()?.waiting, 'jobs', 'the deadline does not grant execution');
+      const abort = outcome === 'abort' ? h.session.abort() : undefined;
+      release.resolve(); await abort; await side; await h.idle();
+      assert.deepEqual(access, ['none', 'execute'], outcome);
+      assert.equal(h.goal()?.status, 'completed'); assert.equal(h.goal()?.turns, 2);
+    } finally { release.resolve(); await h.dispose(); }
+  }
 });
 
 test('restored waits ignore missing history IDs while a queryable object is pending', () => {

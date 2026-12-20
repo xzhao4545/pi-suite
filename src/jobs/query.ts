@@ -4,7 +4,7 @@ import { bucket } from './state.ts';
 import type { JobReader } from './control.ts';
 import { isWorkflowGate, type JobSummary, type Workspace } from './types.ts';
 import { displayName, summaryLine } from './index.ts';
-import { elapsedText, timeText } from '../ui/format.ts';
+import { elapsedText, timeText as localTime } from '../ui/format.ts';
 import { field, outputRow, part, plainDetailLines, section, statePart, type StructuredDetails } from '../ui/structured-details.ts';
 export { readJobLog, renderInput, streamsOf } from './output.ts';
 
@@ -31,7 +31,7 @@ export async function listJobs(manager: JobReader, workspace: Workspace, query: 
   return { rows: page, nextCursor, errors };
 }
 /** Share the fields, but keep viewer presentation separate from the model-visible receipt. */
-export function jobDetailView(job: JobSummary, fullCommand = false, surface: 'receipt' | 'viewer' | 'preview' = 'receipt'): StructuredDetails {
+export function jobDetailView(job: JobSummary, fullCommand = false, surface: 'receipt' | 'viewer' | 'preview' = 'receipt', timeText = localTime): StructuredDetails {
   const viewer = surface === 'viewer';
   const timestamp = (value: string) => surface === 'receipt' ? value : timeText(value);
   const label = (display: string, receipt: string) => viewer ? display : receipt;
@@ -64,7 +64,7 @@ export function jobDetailView(job: JobSummary, fullCommand = false, surface: 're
 }
 export const jobDetail = (job: JobSummary, fullCommand = false): string[] => plainDetailLines(jobDetailView(job, fullCommand));
 
-export function jobViewerDetails(job: JobSummary, live = true): StructuredDetails {
-  return {rows: [field('ID:', part(job.id, 'id')), ...jobDetailView(job, true, 'viewer').rows,
+export function jobViewerDetails(job: JobSummary, live = true, clock = localTime): StructuredDetails {
+  return {rows: [field('ID:', part(job.id, 'id')), ...jobDetailView(job, true, 'viewer', clock).rows,
     live ? undefined : [part('history only: not controlled by this Pi process', 'meta')]]};
 }

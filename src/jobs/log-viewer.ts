@@ -3,6 +3,7 @@ import { Text, type TUI } from '@earendil-works/pi-tui';
 import { DetailsView, type DetailOptions } from '../ui/details.ts';
 import type { DetailAction } from '../ui/actions.ts';
 import { openReading } from '../ui/reading.ts';
+import type { DisplayClock } from '../ui/format.ts';
 import type { Dock } from '../ui/dock.ts';
 import { fileSource, READ_LIMITS, type ReadPage } from '../runtime/read.ts';
 import type { JobReader } from './control.ts';
@@ -16,6 +17,7 @@ import { sanitizeText } from '../runtime/text.ts';
 const REFRESH_MS = 250;
 /** A bounded byte window over the existing log. UI readers never own or stop a process. */
 export class JobLogView extends DetailsView {
+  private readonly displayClock?: DisplayClock;
   private page?: ReadPage;
   private totalBytes = 0;
   private error?: string;
@@ -26,13 +28,14 @@ export class JobLogView extends DetailsView {
   private queue = Promise.resolve();
 
   constructor(private terminal: TUI, private manager: JobReader, private job: JobSummary,
-    private stream: Stream, private live: boolean, done: () => void, theme?: Theme, options: DetailOptions = {}, actions: DetailAction[] = []) {
+    private stream: Stream, private live: boolean, done: () => void, theme?: Theme, options: DetailOptions & {clock?: DisplayClock} = {}, actions: DetailAction[] = []) {
     super(terminal, () => this.header(), new Text('Loading log…', 0, 0), done, [
       { key: '[', label: 'Previous bytes', run: () => { void this.previous(); } },
       { key: ']', label: 'Next bytes', run: () => { void this.next(); } },
       { key: 'f', label: 'Follow latest', run: () => { void this.follow(); } },
       ...actions,
     ], undefined, theme, options);
+    this.displayClock = options.clock;
     this.unsubscribe = this.connect();
   }
   private connect(): () => void {
@@ -79,7 +82,7 @@ export class JobLogView extends DetailsView {
     try { return source.size; } finally { await source.close(); }
   }
   private async load(offset: number, mode: 'latest' | 'follow' | 'page', limitBytes: number = READ_LIMITS.maxBytes): Promise<void> {
-    const page = await readJobLog(this.manager, this.job, this.stream, { offset, limitBytes });
+    const page = await readJobLog(this.manager, this.job, this.stream, { offset, limitBytes }, this.displayClock);
     if (this.closed) return;
     // Reading is asynchronous: navigation during the read must still pause following.
     if (mode !== 'page' && (!this.reader.following || this.reader.searching)) return;
@@ -140,7 +143,7 @@ export async function showJobLog(ctx: ExtensionContext, dock: Dock, manager: Job
   let view: JobLogView | undefined;
   try {
     await openReading<void>(ctx, async (tui, theme, keys, done) => {
-      view = new JobLogView(tui, manager, job, stream, live, done, theme, {navigation, keys});
+      view = new JobLogView(tui, manager, job, stream, live, done, theme, {navigation, keys, clock: dock.clock});
       await view.initialize(); return view;
     });
   } finally { view?.dispose(); dock.setDetail(false); }

@@ -36,7 +36,7 @@ export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): v
     // Compaction retries and between-tool turns do not re-enter before_agent_start.
     // Pi polls steering before their already-arranged next request. Never steer an
     // idle completed goal or an arranged wait merely to rebuild its description.
-    if (event.willRetry || event.reason === 'threshold' && manager.goal?.status === 'active' && !manager.goal.waiting) {
+    if (event.willRetry || event.reason === 'threshold' && manager.contextView(ctx) && !manager.goal?.waiting) {
       manager.steerInstruction(ctx);
     }
   });

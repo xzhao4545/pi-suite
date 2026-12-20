@@ -50,7 +50,11 @@
 
 ### 失败请求重试
 
-同一运行中的原生重试、补充重试与 Responses 修复沿用本轮权限。只有获得 `execute` 的运行最终失败并暂停为 `request_failed`，才可通过 `/retry` 恢复目标。启用 `runtime.retryOnEmptyEnter` 后，空编辑器中的 Enter 走同一路径。
+同一运行中的原生重试、补充重试与 Responses 修复沿用本轮权限。`goal.disableAutoStop` 默认为 `false`。开启后，仅主会话中持有 `execute` 的目标执行轮对模型请求失败[无限重试](../runtime/index.md#模型请求补充重试)，并跳过 `no_tools`、`repeated_tools` 两种暂停。临时对话和子代理仍用常规重试策略。
+
+该设置不绕过 Esc、暂停、清除、替换、退出、预算、`goal_blocked` 或 `goal_wait`。未能处理的上下文溢出、压缩失败或取消、目标存储无效仍会阻止自动续跑。
+
+只有获得 `execute` 的运行最终失败并暂停为 `request_failed`，才可通过 `/retry` 恢复目标。启用 `runtime.retryOnEmptyEnter` 后，空编辑器中的 Enter 走同一路径。
 
 - 在新运行首次生成目标说明前核对会话与分支绑定、失败的 assistant 消息 ID、目标 ID、`revision` 和暂停后的 `control`。仅错误文本相同或目标 ID 相同都不够。切换绑定、编辑、替换、清除目标或更新控制后，迟到的重试不能恢复目标。
 - 匹配时清除暂停与错误，更新控制版本，首个重试请求即持有 `execute`，不并行安排续跑。仍受预算约束；重试最终失败时按本次失败重新暂停。
@@ -58,11 +62,11 @@
 
 ## 本轮权限
 
-每次宿主开始运行（`before_agent_start`）时，`GoalManager` 记录本轮关联的目标 ID、`revision`、控制版本和会话绑定，并决定本轮的 `access`。每次 `agent_start` 更新请求的 AbortSignal，重试更换信号不授予新控制版本的权限。`none` 轮的关联仅供[显式恢复](context.md#自动续跑请求)判断是否能接管，未获授权时不计入目标用量和响应次数，也不因目标操作而中止。
+每次宿主开始运行（`before_agent_start`）时，`GoalManager` 记录本轮关联的目标 ID、`revision`、控制版本和会话绑定，并决定本轮的 `access`。每次 `agent_start` 更新请求的 AbortSignal，重试更换信号不授予新控制版本的权限。`none` 轮在[显式恢复](context.md#自动续跑请求)后仍保持 `none`，不计入目标用量和响应次数，也不因目标操作而中止。
 
 | `access` | 条件 | 可用的目标工具 |
 | --- | --- | --- |
-| `execute` | 目标 `active` 且本轮获准执行目标，包括满足等待条件后的新运行和匹配的失败请求重试 | `goal_complete`、`goal_blocked`、`goal_wait` |
+| `execute` | 目标 `active` 且本轮获准执行目标，包括显式恢复后空闲时启动的新运行、满足等待条件后的新运行和匹配的失败请求重试 | `goal_complete`、`goal_blocked`、`goal_wait` |
 | `none` | 没有目标；目标暂停或完成后的普通对话、通知等；`goal_wait` 期间的临时对话 | 无 |
 
 `access` 只约束目标工具，不限制普通工具。子代理会话不继承父会话的目标。`none` 轮不得根据历史目标说明推进或完成目标。运行中的 steer 和对 `ask_user` 的回答仍属于当前运行。
@@ -77,13 +81,14 @@
 | --- | --- |
 | 目标执行轮正常结束，目标未完成且没有等待 | 安排下一轮继续 |
 | `agent_end` 后原生或补充重试 | 进入 `waiting_host`，等最终结算，不另外安排继续 |
-| 重试耗尽，最终请求失败 | 在 `agent_settled` 时暂停为 `request_failed`，保存最终错误；`agent_before_settle` 只进入 `waiting_host` |
+| 目标执行轮按有限重试策略耗尽次数，最终请求失败 | 在 `agent_settled` 时暂停为 `request_failed`，保存最终错误；`agent_before_settle` 只进入 `waiting_host` |
 | 手动或自动压缩成功 | `active` 目标继续：原本在等待的保持等待，否则安排下一轮（`willRetry` 时由宿主重试）；暂停的目标保持暂停 |
 | 压缩取消或失败 | 暂停为 `compaction_failed`，保留错误 |
-| 输入框 Esc | 暂停为 `cancelled` |
+| 目标执行轮中按 Esc | 暂停为 `cancelled` |
+| 临时对话请求失败或取消 | 不暂停目标，不阻止已排队的目标在宿主空闲后独立续跑 |
 | `ask_user` 返回 `skipped` | 目标保持 `active`，本轮继续；已有答案不代表同意 |
 | `ask_user` 返回 `timed_out` | 目标保持 `active`，自动答案作为推荐方案继续，不代表授权 |
-| `ask_user` 返回 `cancelled` | 暂停为 `cancelled`，`reason.wait` 记录等待用户 |
+| 目标执行轮的 `ask_user` 返回 `cancelled` | 暂停为 `cancelled`，`reason.wait` 记录等待用户 |
 | `goal_wait` | `waiting_jobs`；临时对话保留等待对象与期限。对话期间满足[等待条件](operations.md#模型工具)时，等宿主空闲后由新的 `execute` 运行继续 |
 | `/goal pause`、`goal_complete`、预算耗尽 | 暂停或完成；取消待交付的继续请求与等待期限 |
 | 退出 Pi（quit） | 未完成目标暂停为 `shutdown`，`previous` 保留原暂停原因；保留错误、进度、用量与耗时 |
@@ -97,7 +102,7 @@
 
 - 预算只在设置后生效。目标执行轮的 `message_end` 把宿主报告的 `totalTokens`（含输入、输出与缓存）计入 `usedTokens`，每次响应累加 `turns`。`none` 轮不计量。修改目标文本后，原修订仍在途的响应继续计入，但不能覆盖暂停等已提交的状态。
 - `elapsedMs` 用 `performance.now` 累计处于 `running` 的时间。等待、暂停与 Pi 未运行的时间不计入。TUI 中每秒刷新一次显示，刷新不写文件、不发请求。
-- 对已在执行且没有等待的目标重复 resume 不会排队新请求。只有无法原地接管时才安排一次新运行。
+- 对已在执行且没有等待的目标重复 resume 不会排队新请求。临时对话期间的恢复请求合并为一次独立续跑。
 - 自动继续请求使用固定请求 ID `goal:<ID>`，与其他通知合并；宿主已有的继续和待处理消息优先。
 - 期限与完成反馈定时器在撤销绑定时取消；回调核对绑定和目标 ID。修改目标文本会取消原目标的 job 等待。完成反馈 5 秒后从状态行清除，目标与证据仍保留。
 

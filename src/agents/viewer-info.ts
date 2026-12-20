@@ -2,7 +2,7 @@ import { active, type AgentRecord } from './types.ts';
 import { launchSettings } from './models.ts';
 import { agentTotals } from './run-groups.ts';
 import { field, outputRow, part, section, statePart, type StructuredDetails } from '../ui/structured-details.ts';
-import { countText, elapsedText, timeText } from '../ui/format.ts';
+import { countText, elapsedText, timeText as localTime } from '../ui/format.ts';
 
 export function nextSettings(record: AgentRecord): string | undefined {
   if (active(record.state) || !record.individual) return;
@@ -13,7 +13,7 @@ export function nextSettings(record: AgentRecord): string | undefined {
 }
 
 /** Grouped views show both scopes. Historical run details keep their own counters. */
-export function agentDetails(record: AgentRecord, permissions?: {readonly: boolean; canMessage: boolean; canStop: boolean}, readOnlyBanner = false, runs: AgentRecord[] = [record]): StructuredDetails {
+export function agentDetails(record: AgentRecord, permissions?: {readonly: boolean; canMessage: boolean; canStop: boolean}, readOnlyBanner = false, runs: AgentRecord[] = [record], timeText = localTime): StructuredDetails {
   const context = record.contextUsage, next = nextSettings(record);
   const totals = runs.length > 1 ? agentTotals(record, runs) : undefined;
   const stats = totals ?? record;

@@ -122,12 +122,12 @@ export class Notifications {
       details: { notificationVersion: 1, segments: [{ requestId, source: 'reminder' }] } satisfies NotificationDetails };
   }
 
-  registerTurnDelivery(): void {
+  registerTurnDelivery(independentWake = () => false): void {
     let failed = false;
     this.pi.on('agent_start', () => { failed = false; });
     this.pi.on('agent_settled', event => {
       const active = this.binding.current;
-      if (!active || !failed || event.aborted) return;
+      if (!active || !failed || event.aborted || independentWake()) return;
       // Don't let an accumulated batch restart an exhausted request. A fresh
       // event can still wake the session and take the entire batch with it.
       this.pending.get(active.sessionId)?.forEach(message => { message.deferred = true; });

@@ -1,10 +1,10 @@
-import { timeText } from '../ui/format.ts';
+import { timeText as localTime } from '../ui/format.ts';
 import { goalDuration, goalStateLabels, goalUserState, pauseLabels, type Goal, type Schedule } from './state.ts';
 
 export const GOAL_RESUME = 'pi-suite:goal-resume';
 export type ResumeDetails = { resumeVersion: 1; text: string };
 /** Display-only data has no model contract and can be read after the live goal changes. */
-export function goalDetails(goal: Goal, schedule: Schedule, elapsedMs: number): string {
+export function goalDetails(goal: Goal, schedule: Schedule, elapsedMs: number, timeText = localTime): string {
   const reason = goal.reason;
   const wait = goal.waiting ? goal : reason?.wait;
   return `# ${goal.text}\n\nStatus: ${goalStateLabels[goalUserState(goal, schedule)]}` +

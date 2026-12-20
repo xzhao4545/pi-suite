@@ -7,7 +7,7 @@ import { displayName } from '../jobs/launch/name.ts';
 import type { ReadPage } from '../runtime/read.ts';
 import type { StopOutcome } from '../runtime/tools.ts';
 import type { JobSummary } from '../jobs/types.ts';
-import { timeText } from '../ui/format.ts';
+import { timeText as localTime, type DisplayClock } from '../ui/format.ts';
 import { scheduleText } from './schedules/format.ts';
 import type { ScheduledAgent } from './schedules/store.ts';
 import type { AskParams } from '../ask/schema.ts';
@@ -38,16 +38,16 @@ function agentFields(agent: Summary): ToolExpandedRow[] {
     ...agent.error ? [{ label: 'error', value: agent.error, tone: 'error' as const }] : [],
   ];
 }
-function scheduleFields({ request, ...schedule }: ScheduledAgent): ToolExpandedRow[] {
-  const fields = { ...schedule, schedule: scheduleText(schedule.schedule, schedule.scheduleType),
+function scheduleFields({ request, ...schedule }: ScheduledAgent, timeText: DisplayClock): ToolExpandedRow[] {
+  const fields = { ...schedule, schedule: scheduleText(schedule.schedule, schedule.scheduleType, timeText),
     createdAt: timeText(schedule.createdAt), nextRun: schedule.nextRun && timeText(schedule.nextRun),
     lastRun: schedule.lastRun && timeText(schedule.lastRun) };
   return [...Object.entries(fields), ...Object.entries(request).map(([key, value]) => [`request.${key}`, value] as const)]
     .flatMap(([key, value]) => value === undefined ? [] : [{ label: key.toLowerCase(), value: String(value) }]);
 }
-export const startRenderers = toolRenderers<StartArgs, (Details & { wait?: WaitResult }) | { schedule: ScheduledAgent }>({
+export const startFor = (timeText: DisplayClock) => toolRenderers<StartArgs, (Details & { wait?: WaitResult }) | { schedule: ScheduledAgent }>({
   call: args => args.schedule
-    ? { icon: '⏲', tone: 'accent', title: 'Agent schedule', summary: scheduleText(args.schedule) }
+    ? { icon: '⏲', tone: 'accent', title: 'Agent schedule', summary: scheduleText(args.schedule, undefined, timeText) }
     : { icon: '⟳', tone: 'accent', title: args.name ?? args.type ?? 'general-purpose',
       summary: truncateToWidth(args.prompt?.split('\n')[0] ?? '', 60), meta: args.name ? [args.type ?? 'general-purpose'] : [] },
   collapsed: (data, args) => 'schedule' in data
@@ -59,8 +59,9 @@ export const startRenderers = toolRenderers<StartArgs, (Details & { wait?: WaitR
   expanded: data => 'agent' in data ? [...data.wait ? waitQuestions(data.wait, true, data.agent.id) : [], ...agentFields(data.agent),
     { label: 'promptSummary', value: data.agent.promptSummary },
     ...data.agent.resultSummary !== undefined ? [{ label: 'resultSummary', value: data.agent.resultSummary }] : []]
-    : scheduleFields(data.schedule),
+    : scheduleFields(data.schedule, timeText),
 });
+export const startRenderers = startFor(localTime);
 export const listRenderers = toolRenderers<{ agentId?: string; state?: string; scope?: string }, { agents: Summary[]; nextCursor?: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agents', summary: args.agentId ? agentDisplayName(args.agentId) : undefined }),
   collapsed: (data, args) => ({ icon: '', title: 'Agents', summary: `${data.agents.length} ${args.state ?? 'active'} (${args.scope ?? 'session'})`, meta: data.nextCursor ? ['more'] : [] }),
@@ -69,7 +70,7 @@ export const listRenderers = toolRenderers<{ agentId?: string; state?: string; s
     ...agent.error ? [{ label: 'error', value: agent.error, tone: 'error' as const }] : [],
   ]), ...data.nextCursor ? [{ label: 'more', value: 'next page available', tone: 'warning' as const }] : []],
 });
-export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details & { totals?: ReturnType<typeof agentTotals>; jobs?: JobSummary[]; jobsUnavailable?: string }>({
+export const getFor = (timeText: DisplayClock) => toolRenderers<Args & { detail?: boolean }, Details & { totals?: ReturnType<typeof agentTotals>; jobs?: JobSummary[]; jobsUnavailable?: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent', summary: agentDisplayName(args.id, args.runId) }),
   collapsed: ({ agent, question }) => question
     ? { icon: '?', tone: 'warning', title: `${agent.name} → Parent`, preview: pendingRows(question, false) }
@@ -86,6 +87,7 @@ export const getRenderers = toolRenderers<Args & { detail?: boolean }, Details &
     ...jobsUnavailable ? [{ label: 'jobsUnavailable', value: jobsUnavailable, tone: 'warning' as const }] : [],
     ...jobs?.length ? [{ label: 'jobs', value: jobs.map(job => [displayName(job), job.id, job.state, job.cleanup.state, job.cleanup.error].filter(Boolean).join(' · ')).join('\n') }] : []],
 });
+export const getRenderers = getFor(localTime);
 export const readRenderers = toolRenderers<Args & { stream?: string }, Details & ReadPage & { stream: string }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Agent read', summary: agentDisplayName(args.id, args.runId), meta: args.stream ? [args.stream] : [] }),
   collapsed: data => ({ icon: '', title: data.agent.name, summary: `read · ${data.stream} ${data.offset}–${data.nextOffset} / ${data.totalBytes} B`,

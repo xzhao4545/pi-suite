@@ -42,7 +42,7 @@ export class GoalManager {
   private runControlRevision = 0;
 
   constructor(private pi: ExtensionAPI, private binding: SessionBinding, private notifications: Notifications, private status: StatusPublisher,
-    private waits: WaitRegistry) {
+    private waits: WaitRegistry, private disableAutoStop = () => false) {
     this.waitResources = new GoalWaitResources(binding, waits);
     // A paused or completed goal does not hold results: the woken turn gets access "none",
     // so it handles the notification without resuming.
@@ -55,13 +55,12 @@ export class GoalManager {
       // Neither a tool boundary nor a temporary chat's starting batch may
       // consume a wake that requires a fresh, authorized Goal run.
       if ((settling || this.associated && !this.owned) && (goal.waiting || ids.includes(this.requestId)) && !this.canContinue) return false;
-      return goal.waiting !== 'user' && (!goal.waitFor ||
+      return goal.waiting !== 'user' && (ids.includes(this.requestId) || !goal.waitFor ||
         ids.some(id => isQuestion(id) || goal.waitFor!.some(waited => id === `job:${waited}:monitor` || id === `job:${waited}:update`)));
     });
   }
   private get requestId(): string { return `goal:${this.goal!.id}`; }
-  // A notification can start while paused. Remember its identity for explicit
-  // resume without granting ownership, metering or control over the run.
+  // Association alone never authorizes a temporary chat, even across /goal resume.
   private get associated(): boolean {
     return Boolean(this.goal && this.runGoalId === this.goal.id && this.runRevision === this.goal.revision && this.runBinding && this.binding.isCurrent(this.runBinding));
   }
@@ -102,6 +101,11 @@ export class GoalManager {
     const goal = this.goal;
     return Boolean(goal && !this.fault && goal.status === 'active' && goal.automatic && goal.waiting !== 'user');
   }
+  get persistentRetry(): boolean {
+    return this.disableAutoStop() && this.canContinue && this.unattended && !this.goal!.waiting;
+  }
+  // A side chat cannot cancel or defer a Goal wake, even one still waiting on a timer.
+  get independentWake(): boolean { return this.unattended && !this.runAccess; }
   get continuingAfterAbort(): boolean {
     const current = this.binding.current;
     return Boolean(this.restartingRun && current && this.runBinding === current && this.goal?.status === 'active' &&
@@ -268,24 +272,18 @@ export class GoalManager {
     goal.status = 'active'; goal.automatic = true; delete goal.reason;
     this.clearWait(); delete goal.error;
   }
-  async resume(): Promise<'running' | 'resumed_in_place' | 'scheduled' | 'waiting_host'> {
+  async resume(): Promise<'running' | 'scheduled' | 'waiting_host'> {
     return this.change(() => {
       if (!this.goal || this.goal.status === 'completed') throw new Error('No unfinished goal to resume');
       if (this.goal.budget !== undefined && this.goal.usedTokens >= this.goal.budget) throw new Error('Raise the token budget above current usage before resuming');
       const ctx = this.binding.current!.ctx;
-      // goal_wait advances control itself. Other stale controls, even for the
-      // same objective, need a fresh run rather than a grant to an old request.
-      const inRun = this.associated && !this.fault && !ctx.isIdle() && !this.runSignal?.aborted && !ctx.signal?.aborted &&
-        (!ctx.signal || ctx.signal === this.runSignal) &&
-        (this.runControlRevision === this.controlRevision || this.executing && this.goal.waiting === 'jobs');
-      if (inRun && this.executing && !this.goal.waiting) return 'running';
-      this.activate(this.goal);
-      if (inRun) {
-        this.runAccess = 'execute'; this.runControlRevision = this.controlRevision;
-        // The current run now owns continuation at its normal settle boundary.
-        this.cancelRequest(); this.transition(ctx.signal ? 'running' : 'waiting_host');
-        return 'resumed_in_place';
+      // Don't upgrade a request that may already contain tools generated under
+      // access "none". Repeated resumes share the same queued execution.
+      if (this.goal.status === 'active' && !this.goal.waiting && !ctx.isIdle()) {
+        if (this.canContinue && !ctx.signal?.aborted) return 'running';
+        if (this.notifications.has(this.binding.current!.sessionId, this.requestId)) return 'waiting_host';
       }
+      this.activate(this.goal);
       // A later explicit resume can also take precedence over an abort still settling.
       if (this.runBinding === this.binding.current && (this.runSignal?.aborted || ctx.signal?.aborted)) this.restartingRun = true;
       this.transition('idle'); this.request();
@@ -310,9 +308,9 @@ export class GoalManager {
     if (error) goal.error = error;
     this.clearWait(); this.transition('idle');
   }
-  private request(): void {
+  private request(wake = false): void {
     const goal = this.goal, current = this.binding.current;
-    if (!goal || !current || goal.status !== 'active' || !goal.automatic || goal.waiting || this.fault) return;
+    if (!goal || !current || goal.status !== 'active' || !goal.automatic || (goal.waiting && !wake) || this.fault) return;
     const revision = goal.revision, control = this.controlRevision;
     this.notifications.enqueue(current.sessionId, this.requestId, GOAL_CONTINUATION, () => {
       if (this.binding.isCurrent(current) && this.goal?.id === goal.id && this.goal.revision === revision && this.controlRevision === control) this.activity.delivered();
@@ -330,8 +328,7 @@ export class GoalManager {
           failed.goalId === goal.id && failed.revision === goal.revision && failed.control === this.controlRevision &&
           (goal.budget === undefined || goal.usedTokens < goal.budget)) this.activate(goal);
       this.runControlRevision = this.controlRevision;
-      // Only an admitted notification may end a wait. Associate temporary
-      // chats without granting access so /goal resume can take over in place.
+      // A user prompt or retry racing an admitted wake must not inherit it.
       this.runAccess = goal?.status === 'active' && goal.automatic && (!goal.waiting || source === 'notification') ? 'execute' : undefined;
       if (source === 'user' && this.runAccess) this.activity.reset();
       this.runGoalId = goal?.id; this.runRevision = goal?.revision; this.runBinding = this.binding.current;
@@ -381,7 +378,7 @@ export class GoalManager {
     await this.change(() => {
       if (!this.goal!.waiting && this.goal!.automatic) {
         const reason = this.activity.finish();
-        if (reason) { this.pauseFor(reason); this.binding.current?.ctx.ui.notify(autoStopMessage[reason], 'warning'); return; }
+        if (reason && !this.disableAutoStop()) { this.pauseFor(reason); this.binding.current?.ctx.ui.notify(autoStopMessage[reason], 'warning'); return; }
         this.transition('idle'); this.request();
       }
     });
@@ -459,10 +456,9 @@ export class GoalManager {
     const goal = this.goal, captured = this.binding.current, control = this.controlRevision;
     this.waitResources.arm(goal, () => {
       if (!captured || !this.binding.isCurrent(captured) || this.goal?.id !== goal?.id || this.goal?.revision !== goal?.revision || this.controlRevision !== control || this.goal?.status !== 'active' || !this.goal.automatic) return;
-      void this.change(() => {
-        if (this.goal?.waiting !== 'jobs') return;
-        this.clearWait(); this.transition('idle'); this.request();
-      }).catch(error => captured.ctx.ui.notify(String(error), 'error'));
+      // Keep the durable wait until the notification actually starts. Even if
+      // delivery is held or the session reloads, a side request stays unowned.
+      this.disarmWait(); this.request(true);
     });
   }
   private armCompletion(): void {

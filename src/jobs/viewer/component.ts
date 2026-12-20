@@ -1,5 +1,6 @@
 import type { KeybindingsManager, Theme } from '@earendil-works/pi-coding-agent';
 import { Container, Key, VStack, HStack, matchesKey, truncateToWidth, type TUI, type TuiMouseEvent } from '@earendil-works/pi-tui';
+import type { DisplayClock } from '../../ui/format.ts';
 import { DetailsView } from '../../ui/details.ts';
 import { ScrollView } from '../../ui/scroll.ts';
 import { separator, focusLabel } from '../../ui/browser-chrome.ts';
@@ -19,6 +20,7 @@ import { jobRow } from './metadata.ts';
 
 export interface JobViewOptions {
   job: JobSummary; live: boolean; readonly: boolean; control: JobControl;
+  clock?: DisplayClock;
   onError?: (message: string) => void;
   source?: TerminalSource; manager?: JobManager; keys: TerminalKeys; navigation: ViewerNavigation;
 }
@@ -89,7 +91,7 @@ export class JobView extends Container {
     const existing = this.streams.get(stream);
     if (existing) { existing.activate(); return existing; }
     const view = new JobLogView(this.bodyTui, this.options.control, this.job, stream, this.options.live,
-      () => this.finish(), this.theme, {title: false, navigation: this.options.navigation, keys: this.bindings, bottom: width => this.bottom(width)}, this.actions());
+      () => this.finish(), this.theme, {title: false, clock: this.options.clock, navigation: this.options.navigation, keys: this.bindings, bottom: width => this.bottom(width)}, this.actions());
     this.streams.set(stream, view); await view.initialize(); return view;
   }
   private actions(): DetailAction[] { return [
@@ -145,7 +147,7 @@ export class JobView extends Container {
   }
   private showDetails(): void {
     this.doubleLeft.reset();
-    const details = jobViewerDetails(this.job, this.options.live);
+    const details = jobViewerDetails(this.job, this.options.live, this.options.clock);
     // Ownership and task-generation metadata are used for validation, not browsing.
     const {taskGeneration, ownerRuntimeId, ownerSessionId, anchorEntryId, ...savedFields} = this.job;
     const content = detailsContent({rows: [...details.rows,

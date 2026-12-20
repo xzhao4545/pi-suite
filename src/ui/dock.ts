@@ -1,6 +1,7 @@
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { timeText } from './format.ts';
 import { dockWindow } from './dock/rows.ts';
 import { executionRow } from './dock/line.ts';
 import { displayText, selectedRow, type DisplayText } from './browser-chrome.ts';
@@ -43,6 +44,7 @@ export function treePrefix(kind: 'root' | 'child' | 'indent'): string {
 }
 
 export class Dock implements Component {
+  clock = timeText;
   private sources = new Map<string, DockSource>();
   private tui?: TUI;
   private theme?: Theme;

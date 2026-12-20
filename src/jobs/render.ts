@@ -2,11 +2,11 @@ import type { MessageRenderer } from '@earendil-works/pi-coding-agent';
 import { Box, truncateToWidth } from '@earendil-works/pi-tui';
 import { displayNameOf } from '../runtime/display-name.ts';
 import { sanitizeText } from '../runtime/text.ts';
-import { elapsedText, timeText } from '../ui/format.ts';
+import { elapsedText, timeText as localTime, type DisplayClock } from '../ui/format.ts';
 import { readingText } from '../ui/reading.ts';
 import { readPageFields } from '../ui/rendering/read-page.ts';
 import { toolRenderers, toolLine, stateLine, type ToolExpandedRow, type ToolLine } from '../ui/tool-render.ts';
-import type { ReadPage } from '../runtime/read.ts';
+import type { PageText, ReadPage } from '../runtime/read.ts';
 import type { StopOutcome } from '../runtime/tools.ts';
 import { displayName } from './launch/name.ts';
 import { jobDisplayName } from './registry.ts';
@@ -81,7 +81,7 @@ export const listRenderers = toolRenderers<{ state?: string; scope?: string }, {
   ]), ...data.errors.map(error => ({ label: 'history error', value: error, tone: 'error' as const })),
     ...data.nextCursor ? [{ label: 'more', value: 'next page available', tone: 'warning' as const }] : []],
 });
-export const getRenderers = toolRenderers<JobArgs, JobDetails & { live: boolean }>({
+export const getFor = (timeText: DisplayClock) => toolRenderers<JobArgs, JobDetails & { live: boolean }>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job', summary: jobDisplayName(args.id) }),
   collapsed: ({ job }) => ({ ...stateLine(job.state), title: displayName(job),
     meta: [{ text: job.state, tone: stateLine(job.state).tone! }, ...job.error ? [{ text: 'error', tone: 'error' as const }] : [], job.id] }),
@@ -91,7 +91,19 @@ export const getRenderers = toolRenderers<JobArgs, JobDetails & { live: boolean 
     ...job.endedAt ? [{ label: 'ended', value: timeText(job.endedAt) }] : [],
     { label: 'live', value: String(live) }],
 });
-export const readRenderers = toolRenderers<ReadArgs, ReadDetails>({
+export const getRenderers = getFor(localTime);
+
+/** Keep the selected lines (including search context); never parse user text as a timestamp. */
+export function logPageText({ text, times }: PageText, clock: DisplayClock): string {
+  if (!times?.length) return text;
+  let from = 0, shown = '';
+  for (const [start, end, at] of times) {
+    shown += text.slice(from, start) + clock(at, true);
+    from = end;
+  }
+  return shown + text.slice(from);
+}
+export const readFor = (timeText: DisplayClock) => toolRenderers<ReadArgs, ReadDetails>({
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job read', summary: jobDisplayName(args.id), meta: args.stream ? [args.stream] : [] }),
   collapsed: data => {
     const title = data.name ?? jobDisplayName(data.id);
@@ -100,8 +112,9 @@ export const readRenderers = toolRenderers<ReadArgs, ReadDetails>({
         ...data.matches !== undefined ? [`${data.matches}${data.endOfStream ? '' : '+'} matches`] : [], ...title === data.id ? [] : [data.id]] };
   },
   expanded: data => [...readPageFields(data),
-    ...data.stderrBytes !== undefined ? [{ label: 'stderrBytes', value: String(data.stderrBytes) }] : [], data.text],
+    ...data.stderrBytes !== undefined ? [{ label: 'stderrBytes', value: String(data.stderrBytes) }] : [], logPageText(data, timeText)],
 });
+export const readRenderers = readFor(localTime);
 export const writeRenderers = toolRenderers<WriteArgs, WriteDetails>({
   // Never put input into a call line, including the host's expanded call slot.
   call: args => ({ icon: '⟳', tone: 'accent', title: 'Job input', summary: jobDisplayName(args.id) }),

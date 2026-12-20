@@ -29,7 +29,7 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
       const { showDetails } = await import('../ui/details.ts');
       // Loading can cross shutdown/tree/reload. Never mount the old page in a new binding.
       if (!manager.isCurrent(captured) || manager.goal !== goal || ctx.signal?.aborted) return;
-      await showDetails(ctx, dock, 'Goal', goalDetails(goal, manager.schedule, manager.elapsedMs));
+      await showDetails(ctx, dock, 'Goal', goalDetails(goal, manager.schedule, manager.elapsedMs, dock.clock));
     } finally { release(); }
   };
   pi.registerCommand("goal", {
@@ -40,8 +40,7 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
       if (!trimmed || trimmed === "status") { await details(ctx); return; }
       if (trimmed === "pause") { await manager.pause(ctx); return; }
       if (trimmed === 'resume') {
-        // Commit the resume receipt before either steering the current run or letting
-        // the notification queue trigger a new one.
+        // Persist the receipt before the queue can trigger the resumed run.
         const release = notifications.hold();
         try {
           const result = await manager.resume();
@@ -50,7 +49,6 @@ export function registerGoalCommand(pi: ExtensionAPI, manager: GoalManager, dock
           // A custom message is deferred until turn_end while streaming. This receipt is
           // display-only, so an entry can appear immediately without entering model history.
           pi.appendEntry(GOAL_RESUME, { resumeVersion: 1, summary, text: summary } satisfies ResumeDetails & { summary: string });
-          if (result === 'resumed_in_place') manager.steerInstruction(ctx);
         } finally { release(); }
         return;
       }

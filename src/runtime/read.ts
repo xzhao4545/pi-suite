@@ -8,8 +8,32 @@ import { ToolError } from './errors.ts';
  */
 export type ReadSource = { size: number; read(offset: number, length: number): Promise<Buffer>; close(): Promise<void> };
 export type ReadRequest = { offset?: number; limitBytes?: number; search?: string; context?: number; line?: number; lines?: number };
-export type ReadPage = {
-  text: string; offset: number; nextOffset: number; totalBytes: number; endOfStream: boolean;
+/** Positions in rendered JS strings, never file offsets. Only complete fields survive clipping. */
+export type PageText = { text: string; times?: [start: number, end: number, at: string][] };
+type Render = (raw: string) => string | PageText;
+function rendered(render: Render, raw: string): PageText {
+  const result = render(raw);
+  return typeof result === 'string' ? { text: result } : result;
+}
+export function joinPage(parts: PageText[]): PageText {
+  let position = 0;
+  const times: NonNullable<PageText['times']> = [];
+  for (const part of parts) {
+    if (part.times) for (const [start, end, at] of part.times) times.push([position + start, position + end, at]);
+    position += part.text.length + 1;
+  }
+  return { text: parts.map(part => part.text).join('\n'), ...times.length ? { times } : {} };
+}
+const clipped = '... [truncated]';
+function prefixed(part: PageText, prefix: string, budget: number): PageText {
+  const full = prefix + part.text, text = boundedText(full, budget);
+  if (!part.times) return { text };
+  const end = text.length - (text === full ? 0 : Math.min(budget, clipped.length));
+  return { text, times: part.times.filter(([, to]) => prefix.length + to <= end)
+    .map(([from, to, at]) => [prefix.length + from, prefix.length + to, at]) };
+}
+export type ReadPage = PageText & {
+  offset: number; nextOffset: number; totalBytes: number; endOfStream: boolean;
   truncated?: { head: [number, number]; keys: [number, number][]; tail: [number, number]; omittedBytes: number; keyLines: number };
   matches?: number;
   /** Line numbers of the raw log (newline-separated); the total is unknown beyond READ_LIMITS.lineCountBytes. */
@@ -55,19 +79,22 @@ export function boundedText(text: string, budget: number): string {
   // UTF-8 needs at least one byte per UTF-16 code unit. Encoding only this prefix
   // avoids allocating a second full transcript just to return a small preview.
   const bytes = Buffer.from(text.slice(0, budget));
-  const marker = '... [truncated]'.slice(0, budget);
+  const marker = clipped.slice(0, budget);
   return bytes.subarray(0, utf8End(bytes, budget - marker.length)).toString('utf8') + marker;
 }
 // Rendering can expand raw bytes (e.g. terminal padding). Keep the newest text
 // rather than applying the prefix-oriented boundedText to a summary's tail.
-function boundedTail(text: string, budget: number): string {
-  if (Buffer.byteLength(text) <= budget) return text;
-  if (budget === 0) return '';
+function boundedTail(part: PageText, budget: number): PageText {
+  const {text} = part;
+  if (Buffer.byteLength(text) <= budget) return part;
+  if (budget === 0) return {text: ''};
   const marker = '[…]\n', markerBytes = Buffer.byteLength(marker);
   const prefix = budget > markerBytes ? marker : '';
   const bytes = Buffer.from(text.slice(-budget));
   const suffix = bytes.subarray(bytes.length - budget + Buffer.byteLength(prefix));
-  return prefix + suffix.subarray(utf8Start(suffix)).toString('utf8');
+  const kept = suffix.subarray(utf8Start(suffix)).toString('utf8'), removed = text.length - kept.length;
+  return { text: prefix + kept, ...part.times ? { times: part.times.filter(([start]) => start >= removed)
+    .map(([start, end, at]): [number, number, string] => [start - removed + prefix.length, end - removed + prefix.length, at]) } : {} };
 }
 /** Keep the same read mode and caller's limits when the model follows a continuation hint. */
 export function readContinuation(request: ReadRequest, offset: number): ReadRequest {
@@ -141,7 +168,7 @@ async function totalLines(source: ReadSource): Promise<number | undefined> {
  * Read by line: line counts from 1, or from the end when negative. offset then moves forward from the
  * start of that line in raw bytes. Lines are the newline-separated lines of the raw log, before rendering.
  */
-async function readLines(source: ReadSource, request: ReadRequest, render: (raw: string) => string, limit: number): Promise<ReadPage> {
+async function readLines(source: ReadSource, request: ReadRequest, render: Render, limit: number): Promise<ReadPage> {
   const line = request.line!, size = source.size;
   if (!Number.isInteger(line) || line === 0) throw new ToolError('INVALID_ARGS', 'line starts at 1; use a negative line to count from the end, e.g. -50 for the last 50 lines.');
   const total = await totalLines(source);
@@ -167,7 +194,7 @@ async function readLines(source: ReadSource, request: ReadRequest, render: (raw:
   const raw = buffer.subarray(first, used), nextOffset = begin + used;
   const firstLine = startLine === undefined ? undefined : startLine + await countNewlines(source, start, begin + first);
   const lastLine = firstLine === undefined || !raw.length ? undefined : firstLine + newlinesIn(raw) - (raw[raw.length - 1] === 10 ? 1 : 0);
-  return { text: render(raw.toString('utf8')), offset: begin + first, nextOffset, totalBytes: size, endOfStream: nextOffset >= stop,
+  return { ...rendered(render, raw.toString('utf8')), offset: begin + first, nextOffset, totalBytes: size, endOfStream: nextOffset >= stop,
     firstLine, lastLine, totalLines: total };
 }
 /** Header suffix: line range, an omitted middle, and whether the match count is complete. */
@@ -203,7 +230,7 @@ async function* lines(source: ReadSource, from: number, to: number): AsyncGenera
   if (pendingBytes) yield { offset: pendingAt, bytes: pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingBytes) };
 }
 
-export async function readBounded(source: ReadSource, request: ReadRequest, render: (raw: string) => string): Promise<ReadPage> {
+export async function readBounded(source: ReadSource, request: ReadRequest, render: Render): Promise<ReadPage> {
   const limit = request.limitBytes ?? READ_LIMITS.defaultBytes;
   const size = source.size;
   if (request.line !== undefined) return readLines(source, request, render, limit);
@@ -218,17 +245,18 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
     // Leave those bytes for the next page rather than emitting a replacement character.
     const start = utf8Start(buffer), end = utf8End(buffer, Math.min(limit, buffer.length));
     const nextOffset = offset + Math.max(start, end);
-    return { text: render(buffer.subarray(start, Math.max(start, end)).toString('utf8')), offset: offset + start, nextOffset, totalBytes: size, endOfStream: nextOffset >= size };
+    return { ...rendered(render, buffer.subarray(start, Math.max(start, end)).toString('utf8')), offset: offset + start, nextOffset, totalBytes: size, endOfStream: nextOffset >= size };
   }
   if (size <= limit) {
     const buffer = await source.read(0, size);
-    return { text: boundedTail(render(buffer.toString('utf8')), limit), offset: 0, nextOffset: size, totalBytes: size, endOfStream: true };
+    return { ...boundedTail(rendered(render, buffer.toString('utf8')), limit), offset: 0, nextOffset: size, totalBytes: size, endOfStream: true };
   }
   // Smart default: align the head and tail to lines, then give the middle what is left after formatting.
   const headBuffer = await source.read(0, Math.floor(limit * 0.2));
   const headEnd = headBuffer.lastIndexOf(10) + 1 || utf8End(headBuffer, headBuffer.length);
-  const head = boundedText(render(headBuffer.subarray(0, headEnd).toString('utf8')).replace(/\n$/, ''), headEnd);
-  const headBytes = Buffer.byteLength(head), tailBudget = Math.floor(limit * 0.5);
+  const top = rendered(render, headBuffer.subarray(0, headEnd).toString('utf8'));
+  const head = prefixed({...top, text: top.text.replace(/\n$/, '')}, '', headEnd);
+  const headBytes = Buffer.byteLength(head.text), tailBudget = Math.floor(limit * 0.5);
   const marker = (end: number, count: number, omitted = formatBytes(end - headEnd)) =>
     `[… ${omitted} omitted (bytes ${headEnd}–${end}), ${count} matching lines; use offset or search …]`;
   // Offsets and match counts cannot exceed size. Just below 1 MiB the formatted
@@ -251,18 +279,18 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
   const allocation = Math.floor(keyBudget / 2) - 1, contextBudget = Math.floor(allocation / 4);
   // Each key line carries its adjacent lines for context. Keep the earliest blocks within half
   // of the budget and a rolling window of the latest blocks in the rest.
-  type Line = { text: string; start: number; end: number };
-  type Block = { text: string; bytes: number; range: [number, number] };
+  type Line = PageText & { start: number; end: number };
+  type Block = PageText & { bytes: number; range: [number, number] };
   const first: Block[] = [], recent: Block[] = [];
   let keyLines = 0, firstBytes = 0, recentBytes = 0, previous: Line | undefined;
   let pending: { before?: Line; match: Line } | undefined;
   const collect = (before: Line | undefined, match: Line, after?: Line) => {
-    const preceding = before ? boundedText(`  ${before.text}`, contextBudget) : undefined;
-    const following = after ? boundedText(`  ${after.text}`, contextBudget) : undefined;
+    const preceding = before && prefixed(before, '  ', contextBudget);
+    const following = after && prefixed(after, '  ', contextBudget);
     // The match retains half the block even when both context lines exceed the budget.
-    const used = [preceding, following].reduce((bytes, text) => bytes + (text === undefined ? 0 : Buffer.byteLength(text) + 1), 0);
-    const text = [preceding, boundedText(`> ${match.text}`, allocation - used), following].filter(text => text !== undefined).join('\n');
-    const block: Block = { text, bytes: Buffer.byteLength(text) + 1, range: [before?.start ?? match.start, after?.end ?? match.end] };
+    const used = [preceding, following].reduce((bytes, part) => bytes + (part ? Buffer.byteLength(part.text) + 1 : 0), 0);
+    const body = joinPage([preceding, prefixed(match, '> ', allocation - used), following].filter(part => part !== undefined));
+    const block: Block = { ...body, bytes: Buffer.byteLength(body.text) + 1, range: [before?.start ?? match.start, after?.end ?? match.end] };
     if (!recent.length && firstBytes + block.bytes <= keyBudget / 2) { first.push(block); firstBytes += block.bytes; }
     else {
       recent.push(block); recentBytes += block.bytes;
@@ -270,11 +298,11 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
     }
   };
   for await (const line of lines(source, headEnd, tail.start)) {
-    const text = render(line.bytes.toString('utf8')), matched = KEY_LINE.test(text);
+    const part = rendered(render, line.bytes.toString('utf8')), matched = KEY_LINE.test(part.text);
     if (matched) keyLines++;
     if (allocation < 4) continue; // No room for a match prefix and context separators.
     // Match against the complete line, then retain only what can reach the page.
-    const current = { text: boundedText(text, keyBudget), start: line.offset, end: Math.min(tail.start, line.offset + line.bytes.length + 1) };
+    const current = { ...prefixed(part, '', keyBudget), start: line.offset, end: Math.min(tail.start, line.offset + line.bytes.length + 1) };
     if (pending) collect(pending.before, pending.match, current);
     pending = matched ? { before: previous, match: current } : undefined;
     previous = current;
@@ -290,32 +318,32 @@ export async function readBounded(source: ReadSource, request: ReadRequest, rend
   }
   const omitted = tail.start - headEnd;
   const note = omission.detailed ? marker(tail.start, keyLines) : omission.bytes === shortBytes ? shortMarker : '';
-  const text = [head, note, ...first.map(item => item.text), ...(keys.length && keyLines > keys.length ? [gap] : []),
-    ...recent.map(item => item.text), ...(keys.length ? [keysEnd] : []), boundedTail(render(tail.raw.toString('utf8')), tail.raw.length)]
-    .filter(Boolean).join('\n');
-  return { text, offset: 0, nextOffset: size, totalBytes: size, endOfStream: true,
+  const body = joinPage([head, {text: note}, ...first, ...(keys.length && keyLines > keys.length ? [{text: gap}] : []),
+    ...recent, ...(keys.length ? [{text: keysEnd}] : []), boundedTail(rendered(render, tail.raw.toString('utf8')), tail.raw.length)]
+    .filter(part => part.text));
+  return { ...body, offset: 0, nextOffset: size, totalBytes: size, endOfStream: true,
     truncated: { head: [0, headEnd], keys: keys.map(item => item.range), tail: [tail.start, size], omittedBytes: omitted, keyLines } };
 }
 
 /** Line numbers are absolute (base = lines before from) unless that count is unknown; matched lines also show their byte offset for resuming. */
-async function search(source: ReadSource, request: ReadRequest, render: (raw: string) => string, limit: number, from: number, base: number | undefined): Promise<ReadPage> {
+async function search(source: ReadSource, request: ReadRequest, render: Render, limit: number, from: number, base: number | undefined): Promise<ReadPage> {
   const pattern = compileSearch(request.search!);
   const context = Math.min(request.context ?? READ_LIMITS.defaultContext, READ_LIMITS.maxContext);
-  const out: string[] = [], before: string[] = [];
+  const out: PageText[] = [], before: PageText[] = [];
   let matches = 0, lineNumber = base ?? 0, after = 0, bytes = 0, nextOffset = source.size, lastPrinted = -1;
-  const append = (text: string, allocation = limit - bytes) => {
+  const append = (prefix: string, part: PageText, allocation = limit - bytes) => {
     const separator = Number(out.length > 0);
-    const line = boundedText(text, Math.max(0, Math.min(allocation, limit - bytes - separator)));
-    out.push(line); bytes += Buffer.byteLength(line) + separator;
+    const line = prefixed(part, prefix, Math.max(0, Math.min(allocation, limit - bytes - separator)));
+    out.push(line); bytes += Buffer.byteLength(line.text) + separator;
   };
   for await (const line of lines(source, from, source.size)) {
     // Count serialized context and prefixes too; resume at the first unprocessed raw line.
     if (out.length && limit - bytes < 32) { nextOffset = line.offset; break; }
     lineNumber++;
-    const text = render(line.bytes.toString('utf8'));
+    const part = rendered(render, line.bytes.toString('utf8'));
     pattern.lastIndex = 0;
     let matched: boolean;
-    try { matched = pattern.test(text); }
+    try { matched = pattern.test(part.text); }
     catch (error) {
       if (!(error instanceof RangeError)) throw error;
       // V8 can exhaust its regex stack on large Unicode lines. A partial match
@@ -325,14 +353,15 @@ async function search(source: ReadSource, request: ReadRequest, render: (raw: st
     if (matched) {
       if (matches >= READ_LIMITS.maxMatches || bytes >= limit) { nextOffset = line.offset; break; }
       matches++;
-      if (lastPrinted >= 0 && lineNumber - before.length > lastPrinted + 1) append('--');
-      for (const [index, item] of before.entries()) append(`${lineNumber - before.length + index}  ${item}`,
+      if (lastPrinted >= 0 && lineNumber - before.length > lastPrinted + 1) append('', {text: '--'});
+      for (const [index, item] of before.entries()) append(`${lineNumber - before.length + index}  `, item,
         Math.floor((limit - bytes) / (before.length - index + 1)));
-      append(`${lineNumber}@${line.offset}> ${text}`);
+      append(`${lineNumber}@${line.offset}> `, part);
       before.length = 0; after = context; lastPrinted = lineNumber;
-    } else if (after > 0) { append(`${lineNumber}  ${text}`); after--; lastPrinted = lineNumber; }
-    else { before.push(boundedText(text, limit)); if (before.length > context) before.shift(); }
+    } else if (after > 0) { append(`${lineNumber}  `, part); after--; lastPrinted = lineNumber; }
+    else { before.push(prefixed(part, '', limit)); if (before.length > context) before.shift(); }
   }
-  return { text: out.join('\n') || boundedText(`No lines match ${request.search}`, limit), offset: from, nextOffset, totalBytes: source.size,
+  const body = joinPage(out);
+  return { ...body, text: body.text || boundedText(`No lines match ${request.search}`, limit), offset: from, nextOffset, totalBytes: source.size,
     endOfStream: nextOffset >= source.size, matches, relativeLines: base === undefined ? true : undefined };
 }

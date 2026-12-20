@@ -33,7 +33,9 @@ export const configSchema = Type.Object({
     timeout: Type.Optional(Type.Integer({ minimum: 0, maximum: 2147483647 })),
     historyKey: Type.Optional(Type.String({ pattern: keyPattern })),
   }, { additionalProperties: false })),
-  goal: Type.Optional(Type.Object({ display: Type.Optional(display) }, { additionalProperties: false })),
+  goal: Type.Optional(Type.Object({ display: Type.Optional(display),
+    disableAutoStop: Type.Optional(Type.Boolean({ description: "Retry Goal failures indefinitely and allow idle or repeated work. May increase costs." })),
+  }, { additionalProperties: false })),
   tasks: Type.Optional(Type.Object({ reminders: Type.Optional(Type.Boolean()) }, { additionalProperties: false })),
   notify: Type.Optional(Type.Object({
     enabled: Type.Optional(Type.Boolean()),
@@ -67,7 +69,7 @@ export interface SuiteConfig {
   runtime: { fallbackRetry: boolean; retryOnEmptyEnter: boolean; openAIResponsesAutoRecovery: boolean };
   ui: { maxRows: number; timeZone?: string; highlightBuiltinCommands: boolean };
   ask: { timeout: number; historyKey: KeyId };
-  goal: { display: DisplayMode };
+  goal: { display: DisplayMode; disableAutoStop: boolean };
   tasks: { reminders: boolean };
   notify: { enabled: boolean };
   agents: { display: DisplayMode; maxConcurrent: number; maxConcurrentForeground: number;
@@ -83,7 +85,7 @@ export const defaults: SuiteConfig = {
   modules: { ask: true, tasks: true, jobs: true, goal: true, agents: true },
   runtime: { fallbackRetry: true, retryOnEmptyEnter: false, openAIResponsesAutoRecovery: false },
   ui: { maxRows: 12, highlightBuiltinCommands: true }, ask: { timeout: 600000, historyKey: "ctrl+h" },
-  goal: { display: "status" }, agents: { display: "status", maxConcurrent: 10, maxConcurrentForeground: 0,
+  goal: { display: "status", disableAutoStop: false }, agents: { display: "status", maxConcurrent: 10, maxConcurrentForeground: 0,
     maxDepth: 3, persistSessions: true, types: {}, mentions: true, scheduling: true, workflows: true },
   tasks: { reminders: true },
   notify: { enabled: true },

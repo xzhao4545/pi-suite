@@ -5,7 +5,8 @@ import { registerRetryCommand, RETRY_TRIGGER } from './retry/command.ts';
 import { loadConfig } from './config.ts';
 import { SessionBinding } from './binding.ts';
 import { Notifications } from './notifications.ts';
-import { setDisplayTimeZone } from '../ui/format.ts';
+import { displayClock } from '../ui/format.ts';
+import { bindRendererClock } from './tools.ts';
 import { Dock } from '../ui/dock.ts';
 import { StatusPublisher } from '../ui/status.ts';
 import { AskManager, registerAsk } from '../ask/index.ts';
@@ -60,7 +61,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     });
   }
   const waits = new WaitRegistry();
-  const goal = config.modules.goal ? new goalApi![0].GoalManager(pi, binding, notifications, status, waits) : undefined;
+  const goal = config.modules.goal ? new goalApi![0].GoalManager(pi, binding, notifications, status, waits, () => config.goal.disableAutoStop) : undefined;
   const notifier = new CompletionNotifier(() => config.notify, focusInput);
   const ask = config.modules.ask ? new AskManager(binding, notifications, dock, (status, ctx) => goal?.askResult(status, ctx),
     () => notifier.show()) : undefined;
@@ -175,7 +176,8 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     schedules?.stop(); ask?.cancel(); goal?.detach(); jobs?.detach(); workflows?.detach(); agents?.detach(); notifications.detach();
     binding.revoke();
     if (!firstBinding) config = loadConfig(ctx.cwd);
-    setDisplayTimeZone(config.ui.timeZone);
+    dock.clock = displayClock(config.ui.timeZone);
+    bindRendererClock(pi, dock.clock);
     const goalReason = firstBinding ? reason : "tree";
     firstBinding = false; cachedTypes = undefined;
     if (!use) use = await registerSessionUse(getAgentDir(), ctx);
@@ -243,9 +245,9 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
     });
   });
   // Register after Goal so the backoff is waiting time, not active execution.
-  const retry = registerRetry(pi, config.runtime.fallbackRetry, recovery);
+  const retry = registerRetry(pi, config.runtime.fallbackRetry, recovery, undefined, () => !!goal?.persistentRetry);
   const emptyEnter = registerRetryCommand(pi, retry.expedite);
-  notifications.registerTurnDelivery();
+  notifications.registerTurnDelivery(() => !!goal?.independentWake);
   pi.on("agent_before_settle", async event => {
     const repair = recovery?.beforeSettle(event) ?? retry.beforeSettle(event);
     const proposed = repair ? { ...event, ...repair } : event;
@@ -255,7 +257,7 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   pi.on("agent_settled", async (event, ctx) => {
     const captured = binding.current, delivery = notifications.deliverySequence;
     // Goal can release a delivery hold while settling, so mark the stop before awaiting it.
-    if (event.aborted && !goal?.continuingAfterAbort) notifications.setAwaitingUser(true);
+    if (event.aborted && !goal?.continuingAfterAbort && !goal?.independentWake) notifications.setAwaitingUser(true);
     recovery?.settled(); waits.steeringDelivered();
     await goal?.settled(event.aborted);
     notifications.flush();

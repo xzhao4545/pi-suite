@@ -2,6 +2,7 @@ import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { SessionBinding } from '../runtime/binding.ts';
 import { Notifications } from '../runtime/notifications.ts';
 import { WaitRegistry, registerWait } from '../runtime/wait.ts';
+import { displayClock } from '../ui/format.ts';
 import { Dock } from '../ui/dock.ts';
 import { StatusPublisher } from '../ui/status.ts';
 import { TasksModule } from '../tasks/index.ts';
@@ -27,8 +28,9 @@ import type { SessionUse } from '../runtime/cleanup/occupancy.ts';
 export async function childSuite(pi: ExtensionAPI, run: Execution, manager: AgentManager): Promise<void> {
   // Child loaders exclude the main suite factory. Register display before bound tools so
   // child/history lookup shares the same definitions without rereading an arbitrary target cwd.
-  registerSuiteRenderers(pi, run.config.ui.highlightBuiltinCommands);
   const config = run.config, binding = new SessionBinding(), dock = new Dock();
+  dock.clock = displayClock(config.ui.timeZone);
+  registerSuiteRenderers(pi, config.ui.highlightBuiltinCommands, dock.clock);
   const status = new StatusPublisher(dock), notices = new Notifications(pi, binding), waits = new WaitRegistry();
   const recovery = config.runtime.openAIResponsesAutoRecovery
     ? (await import('../runtime/responses/index.ts')).registerResponsesRecovery(pi, binding, true) : undefined;

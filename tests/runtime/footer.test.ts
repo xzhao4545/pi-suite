@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { FooterComponent, type ExtensionContext, type ExtensionUIContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, setCapabilities, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { contentText, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { host, goalId } from "../support/host.ts";
+import { host, goalId, goalView } from "../support/host.ts";
 import { agentDir, testShell } from "../support/jobs.ts";
 import { terminal } from "../support/terminal.ts";
 import { agentRuntime } from "../../src/agents/runtime.ts";
@@ -117,8 +117,11 @@ test("published pi-starship footer coexists with real suite execution and ask at
       ownerSessionId: ctx.sessionManager.getSessionId(), anchorEntryId: null}, testShell()); await runtime.manager.wait(notice.id);
     for (const lines of render(view)) { assert.match(text(lines), /⏳\s+goal/); assert.match(text(lines), /🤖1 · ⚙1/); }
     assert.equal(h.faux.state.callCount, calls + 1, "the explicit ask turn is the only new model call"); assert.notEqual(child.settled, true);
-    // A cancelled ask pauses the goal for the user; the queued job notice waits for the user's next message.
+    // The ask belongs to the side chat. Pause the Goal explicitly before
+    // cancelling the ask so the queued job cannot wake the arranged wait.
+    await h.session.prompt('/goal pause');
     await h.session.abort(); await asking; await h.idle();
+    assert.equal(h.goal()?.reason?.kind, 'manual');
     // Explicit placement remains available when an external format omits the slot.
     await configure('format = "$model$context"\n' + options, "dock");
     for (const [width, height] of sizes) {
@@ -130,7 +133,8 @@ test("published pi-starship footer coexists with real suite execution and ask at
     h.faux.setResponses([context => {
       assert.ok(context.messages.some(message => message.role === 'user' && contentText(message.content).includes(`${notice.id} completed`)),
         'the first request after reload includes the queued job result');
-      return fauxAssistantMessage(fauxToolCall('goal_wait', { goalId: goalId(context), reason: 'More external work' }));
+      assert.equal(goalView(context).access, 'none');
+      return fauxAssistantMessage('Reviewed the queued result');
     }]);
     await h.session.prompt('Continue after reload'); await h.idle();
     assert.equal(h.faux.state.callCount, calls + 2);

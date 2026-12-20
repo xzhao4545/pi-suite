@@ -10,8 +10,8 @@
 | `/goal edit <文本>` | 修改正文并递增 `revision`；中止属于旧修订的在途运行，目标 active 时重新安排继续。目标暂停时修改正文保持暂停，包括按 Esc 暂停的情况 |
 | `/goal edit --tokens 200k` | 修改预算；已达上限时立即暂停，调高后用 resume 恢复 |
 | `/goal pause` | 暂停（`manual`）：停止自动续跑，取消待交付的继续与等待，中止本目标的在途运行；保留目标、证据、错误、用量与耗时 |
-| `/goal resume` | 恢复未完成的目标，预算已耗尽时拒绝。结果为 `Goal resumed`；当前运行已持有执行权限且没有等待时为 `Goal already running`；宿主正忙且无法接管当前运行时为 `Goal resumed · waiting`，不会并行启动第二个主模型请求。当前运行可接管目标时（包括暂停期间由通知或自定义重试发起的运行），原地升级为 `execute`，结果为 `Goal resumed`，见 [请求与续跑](context.md#自动续跑请求) |
-| `/retry` | 重试当前分支失败或中止的请求。仅[匹配的失败请求](lifecycle.md#失败请求重试)能恢复暂停的目标；启用 `runtime.retryOnEmptyEnter` 后空编辑器中的 Enter 同效 |
+| `/goal resume` | 恢复未完成的目标，预算已耗尽时拒绝。结果为 `Goal resumed`；当前运行已持有执行权限且没有等待时为 `Goal already running`；宿主正忙于临时对话、通知或无目标权限的重试时为 `Goal resumed · waiting`。目标在空闲后另起一次运行，不并行发请求，也不给当前 `none` 轮授予权限，见 [请求与续跑](context.md#自动续跑请求) |
+| `/retry` | 跳过套件的剩余退避（含目标无限重试），不影响 Pi 原生退避。空闲时重试当前分支失败或中止的请求。仅[匹配的失败请求](lifecycle.md#失败请求重试)能恢复暂停的目标；启用 `runtime.retryOnEmptyEnter` 后空编辑器中的 Enter 同效 |
 | `/goal clear` | 删除目标并中止其在途运行；保留一个空状态，防止再次从旧会话条目导入 |
 
 - 目标正文最长 4000 字符，更长的要求可以写在文件里再引用。预算为正整数，省略时不限。

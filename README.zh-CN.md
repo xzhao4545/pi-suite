@@ -29,7 +29,7 @@ pi list
 
 `/goal <目标>` 为当前会话设定一个目标。模型跨轮次持续工作，直到附证据完成目标（`goal_complete`）、报告阻塞（`goal_blocked`），或由你暂停。`--tokens 100k` 可设置 token 预算。`goal_wait` 让模型等待 job、子代理和 workflow。你可以继续对话，等待对象和期限保持不变。
 
-普通对话不能恢复或完成暂停的目标，也不计入已暂停或已完成目标的用量。用 `/goal resume` 继续工作，或用 `/goal <目标>` 开始新目标。
+普通对话不能恢复或完成暂停的目标，也不计入已暂停或已完成目标的用量。用 `/goal resume` 继续工作，或用 `/goal <目标>` 开始新目标。临时对话期间执行 `/goal resume` 会显示 `Goal resumed · waiting`，Pi 空闲后另起一次运行。临时对话不能使用目标工具，也不计入目标用量。
 
 ### Agents
 
@@ -92,7 +92,7 @@ Dock 显示目标、任务、子代理、job 和 workflow；在空编辑器中�
 | 命令 | 作用 |
 | --- | --- |
 | `/goal [--tokens 100k] <目标>` | 建立目标。`/goal status`、`edit`、`pause`、`resume`、`clear` 查看、修改、暂停、恢复或清除目标。 |
-| `/retry` | 重试失败或中止的请求，或跳过补充退避。仅重试导致目标暂停的那次失败请求时，才能[恢复暂停的目标](docs/zh/modules/goal.md#暂停与恢复)。 |
+| `/retry` | 重试失败或中止的请求，或跳过套件的重试等待。仅重试导致目标暂停的那次失败请求时，才能[恢复暂停的目标](docs/zh/modules/goal.md#暂停与恢复)。 |
 | `/tasks [组 ID]` | 浏览任务清单，可直接定位到某个组。 |
 | `/jobs [finished\|all] [workspace]` | 浏览 job、阅读日志，或按 `i` 接管 PTY。默认只列当前会话的活动 job。 |
 | `/subagents [queued\|finished\|all\|types\|schedules\|workflows]` | 浏览子代理运行、对话记录、类型、定时调度和 workflow；`/subagents workspace [...]` 查看整个工作区。 |
@@ -110,6 +110,7 @@ Dock 显示目标、任务、子代理、job 和 workflow；在空编辑器中�
 | `ui.maxRows` | `12` | Dock 最多占用的行数。 |
 | `ui.highlightBuiltinCommands` | `true` | 高亮 Pi 内置 `bash`/`powershell` 调用中的命令。 |
 | `ask.timeout` | `600000` | `ask_user` 的默认空闲超时（毫秒），`0` 为一直等待。 |
+| `goal.disableAutoStop` | `false` | 仅在执行目标时[无限重试失败的模型请求](docs/zh/configuration.md#模型请求重试)，并关闭无工具或工具活动重复时的暂停保护。永久性错误和循环可能持续产生费用。 |
 | `goal.display`、`agents.display`、`jobs.display` | `status` | 摘要显示在 footer 状态、Dock 还是隐藏。 |
 | `tasks.reminders` | `true` | 模型多轮未更新任务时附加提醒。 |
 | `notify.enabled` | `true` | 启用通知。 |

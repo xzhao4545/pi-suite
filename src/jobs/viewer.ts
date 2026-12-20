@@ -99,7 +99,7 @@ async function pickJob(pi: ExtensionAPI, ctx: ExtensionCommandContext, deps: Vie
           const {job} = row, label = displayName(job);
           return { value: job.id, label,
             search: `${job.id} ${label} ${job.state} ${job.command} ${job.cwd}`,
-            details: () => jobViewerDetails(liveView(row), row.live) };
+            details: () => jobViewerDetails(liveView(row), row.live, deps.dock.clock) };
         });
       },
     });
@@ -118,7 +118,7 @@ export async function jobActions(pi: ExtensionAPI, ctx: ExtensionContext, deps: 
   if (pendingActions(control).current(id) === 'deleting') { ctx.ui.notify(`${id} is being deleted`); return; }
   const {job, live} = await control.get(id, workspace);
   if (ctx.mode !== 'tui') {
-    await showDetails(ctx, deps.dock, 'Job details', jobViewerDetails(job), 'text', navigation); return;
+    await showDetails(ctx, deps.dock, 'Job details', jobViewerDetails(job, true, deps.dock.clock), 'text', navigation); return;
   }
   const manager = deps.jobs.executionAvailable ? deps.jobs.manager() : undefined;
   const ownedScreen = live ? manager?.terminal(id) : undefined;
@@ -132,7 +132,7 @@ export async function jobActions(pi: ExtensionAPI, ctx: ExtensionContext, deps: 
   let view: JobView | undefined;
   try {
     const exit = await openReading<TerminalExit | undefined>(ctx, async (tui, theme, keys, done) => {
-      view = new JobView(tui, theme, keys, {job, live, readonly, control, manager,
+      view = new JobView(tui, theme, keys, {job, live, readonly, control, manager, clock: deps.dock.clock,
         onError: message => ui.notify(message, 'error'), source: ownedScreen ?? restored, keys: deps.keys(), navigation}, done);
       await view.initialize(); return view;
     });

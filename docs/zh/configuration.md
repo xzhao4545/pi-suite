@@ -44,7 +44,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
   "runtime": { "fallbackRetry": true, "retryOnEmptyEnter": false, "openAIResponsesAutoRecovery": false },
   "ui": { "maxRows": 12, "highlightBuiltinCommands": true },
   "ask": { "timeout": 600000, "historyKey": "ctrl+h" },
-  "goal": { "display": "status" },
+  "goal": { "display": "status", "disableAutoStop": false },
   "tasks": { "reminders": true },
   "notify": { "enabled": true },
   "agents": {
@@ -104,6 +104,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 | `ask.timeout` | `600000` | `ask_user` 的默认空闲超时，单位毫秒，0–2147483647。`0` 表示一直等待。 |
 | `ask.historyKey` | `ctrl+h` | 显示问题时打开对话历史的按键。 |
 | `goal.display` | `status` | 目标摘要的显示位置：`status`（footer 状态）、`dock` 或 `hidden`。 |
+| `goal.disableAutoStop` | `false` | 仅在执行目标时[无限重试失败的模型请求](#模型请求重试)，并关闭连续五轮无工具或工具活动重复时的暂停保护。 |
 | `tasks.reminders` | `true` | 连续若干轮未使用任务工具后，在模型的下一次请求中附加简短的任务提醒。 |
 
 ### notify
@@ -159,7 +160,7 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 
 ## 模型请求重试
 
-普通对话、Goal 和子代理默认开启补充重试。Pi 能处理的错误（例如 HTTP 502）由 Pi 重试，次数耗尽后不再追加一轮。对于 Pi 未识别的模型错误，套件不按语言或错误码筛选，因此认证失败、额度不足或参数错误也可能重试。中止、工具报错和上下文压缩不走这条路径。普通子代理与 Workflow 子代理都在当前运行内重试。
+普通对话、Goal 和子代理默认开启补充重试。Pi 能处理的错误（例如 HTTP 502）由 Pi 重试，次数耗尽后默认不再追加一轮。对于 Pi 未识别的模型错误，套件不按语言或错误码筛选，因此认证失败、额度不足或参数错误也可能重试。中止、工具报错和上下文压缩不走这条路径。普通子代理与 Workflow 子代理都在当前运行内重试。
 
 补充重试沿用 Pi `settings.json` 中的 `retry` 设置。等待时间从 `baseDelayMs` 开始，每次翻倍，最多等 `maxAgentDelayMs`，连续失败次数超过 `maxRetries` 时停止补充重试。原生请求失败也计入该次数。错误类型交替时，Pi 可能重新开始原生重试，因此总请求次数可能超过 `1 + maxRetries`。`retry.enabled: false` 或 `maxRetries: 0` 会关闭补充重试。Goal 只在最终失败后暂停。
 
@@ -167,7 +168,11 @@ Pi Suite 不需要配置文件即可使用，下面的内容都是可选的。
 - 空闲时，`/retry` 可重试当前分支最后一次失败或中止的请求，即使自动重试已关闭。保留工具结果，不重复发送用户消息。直接重试导致当前目标因 `request_failed` 暂停的请求时，会恢复目标自动执行。其他暂停请用 `/goal resume`。
 - `runtime.retryOnEmptyEnter` 默认关闭。启用后，空编辑器中的 Enter 与 `/retry` 等效。Dock 选中项和弹窗仍按原方式处理 Enter。请避免同时加载其他注册 `/retry` 或自动重试相同错误的插件。
 
-如只想关闭补充重试，在 `/suite` 将 `runtime.fallbackRetry` 设为 `false`，然后执行 `/reload`。
+如要关闭常规补充重试，在 `/suite` 将 `runtime.fallbackRetry` 设为 `false`，然后执行 `/reload`。
+
+**Goal 例外。** 在 `/suite` 或 `pi-suite.json` 中将 `goal.disableAutoStop` 设为 `true`，然后执行 `/reload`。只有主会话在执行目标时才会无限重试失败的模型请求。临时对话和子代理仍按常规策略重试。Pi 原生重试优先。Pi 不重试或达到 `maxRetries` 后，套件继续重试，即使设置了 `retry.enabled: false` 或 `runtime.fallbackRetry: false`。套件按 Pi 的 `baseDelayMs` 和 `maxAgentDelayMs` 指数退避，最短等待 250 毫秒。Esc 可取消重试；`/retry` 可跳过套件的剩余等待，不影响 Pi 原生退避。
+
+**费用风险：** 凭据无效等永久性错误也可能引发无限重试。此设置还会关闭 `no_tools` 和 `repeated_tools` 暂停保护，循环可能持续消耗 token。[其他停止和等待条件](modules/goal.md#暂停与恢复)仍然有效。
 
 ## OpenAI Responses 恢复
 

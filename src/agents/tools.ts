@@ -4,7 +4,7 @@ import type { SuiteConfig } from '../runtime/config.ts';
 import { ToolError } from '../runtime/errors.ts';
 import { pageNote, readBounded, readContinuation, textSource } from '../runtime/read.ts';
 import { sanitizeText } from '../runtime/text.ts';
-import { checkedArguments, LIST_LIMITS, listFields, objectId, paginate, readFields, registerBoundTool, rejectContextWithoutSearch, textResult as text } from '../runtime/tools.ts';
+import { checkedArguments, LIST_LIMITS, listFields, objectId, paginate, readFields, registerBoundTool, toolRenderer, rejectContextWithoutSearch, textResult as text } from '../runtime/tools.ts';
 import type { WaitRegistry } from '../runtime/wait.ts';
 import { childId, generationSchema } from '../tasks/types.ts';
 import { thinkingSchema } from './schema.ts';
@@ -18,7 +18,7 @@ import type { JobsModule } from '../jobs/index.ts';
 import type { JobSummary } from '../jobs/types.ts';
 import { isActive as jobActive } from '../jobs/state.ts';
 
-import { startRenderers, listRenderers, getRenderers, readRenderers, sendRenderers, stopRenderers } from './render.ts';
+import { listRenderers, readRenderers, sendRenderers, stopRenderers } from './render.ts';
 
 const id = objectId('agent', 'agent_3fa1c2d0'), runId = objectId('run', 'run_3fa1c2d0');
 const listSchema = Type.Object({ agentId: Type.Optional(id), ...listFields(['active', 'queued', 'finished', 'all'] as const) }, { additionalProperties: false });
@@ -41,7 +41,7 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
     'Background is the default and returns an ID; foreground waits for the result or a child question. The type can override background. ' +
     'Use agent_read for output, agent_send to reply or resume, and agent_stop to stop. If you pass taskId, copy taskGeneration from task_list.';
   const scheduleDescription = ' To schedule instead, pass schedule: six-field cron, an interval (5m), or a time (+10m or ISO). Omit inheritContext and do not set background:false. Manage in /subagents schedules.';
-  const startTool: ToolDefinition<typeof startSchema> = { name: 'agent_start', ...startRenderers, label: 'Start agent',
+  const startTool: ToolDefinition<typeof startSchema> = { name: 'agent_start', ...toolRenderer(pi, 'agent_start'), label: 'Start agent',
     description: description + (scheduling ? scheduleDescription : ''),
     parameters: startSchema,
     async execute(_id, params, signal, _update, ctx) {
@@ -107,7 +107,7 @@ export function registerAgentTools(pi: ExtensionAPI, agents: AgentsModule, waits
       return text([`${page.length} ${state} agents (${params.scope ?? 'session'})`, ...page.map(label),
         nextCursor ? `more: agent_list(${JSON.stringify({ ...params, cursor: nextCursor })})` : undefined], { agents: page.map(agentSummary), nextCursor });
     } }, 'initial');
-  registerBoundTool(pi, { name: 'agent_get', ...getRenderers, label: 'Agent',
+  registerBoundTool(pi, { name: 'agent_get', ...toolRenderer(pi, 'agent_get'), label: 'Agent',
     description: 'Inspect the current run or a specific runId, including pending questions and, once it has ended, its result (up to 2 KiB; more with agent_read). Set detail:true for model sources, context, usage, and active jobs. Find run IDs with agent_list; read output with agent_read.',
     parameters: getSchema, prepareArguments: checkedArguments(getSchema, queryHint),
     async execute(_id, params, signal, _update, ctx) {

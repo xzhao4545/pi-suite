@@ -7,11 +7,11 @@ export type Backoff = { attempt: number; max: number; deadline: number };
 /** Per session, including children. Count native failures against Suite's allowance;
  * Pi alone decides when its own retry counter restarts. */
 export function registerRetry(pi: ExtensionAPI, enabled: boolean, recovery?: ResponsesRecovery,
-  publish?: (state?: Backoff) => void) {
-  let failures = 0;
+  publish?: (state?: Backoff) => void, persistentRetry = () => false) {
+  let failures = 0, nativeAttempts = 0;
   let pending: { id: string; message: AssistantMessage } | undefined;
   let waiting: PromiseWithResolvers<boolean> | undefined;
-  const reset = () => { waiting?.resolve(false); failures = 0; pending = undefined; };
+  const reset = () => { waiting?.resolve(false); failures = nativeAttempts = 0; pending = undefined; };
   pi.on('agent_settled', reset);
   pi.on('session_shutdown', reset);
   pi.on('session_tree', reset);
@@ -34,17 +34,28 @@ export function registerRetry(pi: ExtensionAPI, enabled: boolean, recovery?: Res
     const failure = pending;
     pending = undefined;
     const signal = ctx.signal;
-    if (!enabled || !failure || signal?.aborted || ctx.hasPendingMessages() || recovery?.hasRepair) return;
+    const persistent = persistentRetry();
+    if ((!enabled && !persistent) || !failure || signal?.aborted || ctx.hasPendingMessages()) return;
     const { message } = failure;
-    if (isRetryableAssistantError(message) || isContextOverflow(message, ctx.model?.contextWindow)) return;
+    if (isContextOverflow(message, ctx.model?.contextWindow)) return;
     const policy = SettingsManager.inMemory({ retry: pi.getSettings().retry }).getRetrySettings();
-    if (!policy.enabled || failures > policy.maxRetries) return;
-    const delay = retryDelayMs(policy, failures), deadline = performance.now() + delay;
+    // Pi takes native slots after agent_end and resets its counter before the
+    // settle boundary. Don't add a second delay to those attempts.
+    if (isRetryableAssistantError(message)) {
+      if (!persistent) return;
+      if (policy.enabled && nativeAttempts < policy.maxRetries) { nativeAttempts++; return; }
+    }
+    nativeAttempts = 0;
+    if (recovery?.hasRepair || !persistent && (!policy.enabled || failures > policy.maxRetries)) return;
+    const backoff = retryDelayMs(policy, failures);
+    const delay = persistent ? Math.min(2147483647, Math.max(250, backoff)) : backoff;
+    const deadline = performance.now() + delay;
     const done = waiting = Promise.withResolvers<boolean>();
     const abort = () => done.resolve(false);
     signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => done.resolve(true), delay);
-    const show = (seconds: number) => ctx.ui.setStatus('pi-suite:retry', `Retry ${failures}/${policy.maxRetries} in ${seconds}s`);
+    const label = persistent ? `Goal retry ${failures}` : `Retry ${failures}/${policy.maxRetries}`;
+    const show = (seconds: number) => ctx.ui.setStatus('pi-suite:retry', `${label} in ${seconds}s`);
     let tick: NodeJS.Timeout | undefined;
     try {
       if (publish) publish({attempt: failures, max: policy.maxRetries, deadline});
@@ -54,7 +65,7 @@ export function registerRetry(pi: ExtensionAPI, enabled: boolean, recovery?: Res
         if (ctx.hasPendingMessages()) done.resolve(false);
         else if (!publish && ctx.hasUI) show(Math.max(0, Math.ceil((deadline - performance.now()) / 1000)));
       }, 1000);
-      if (await done.promise && !signal?.aborted && !ctx.hasPendingMessages()) pending = failure;
+      if (await done.promise && !signal?.aborted && !ctx.hasPendingMessages() && (!persistent || persistentRetry())) pending = failure;
     } finally {
       waiting = undefined;
       clearTimeout(timer); clearInterval(tick);
