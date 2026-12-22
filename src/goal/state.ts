@@ -1,13 +1,14 @@
 import type { AutoStopReason } from './activity.ts';
 
 export type GoalLifecycle = 'active' | 'paused' | 'completed';
-export type PauseKind = 'manual' | 'blocked' | 'request_failed' | 'budget' | AutoStopReason | 'shutdown' | 'startup' | 'cancelled' | 'compaction_failed' | 'historical_stop' | 'permission';
+export type PauseKind = 'manual' | 'blocked' | 'request_failed' | 'response_aborted' | 'continuation_interrupted' | 'budget' | AutoStopReason | 'shutdown' | 'startup' | 'cancelled' | 'compaction_failed' | 'historical_stop' | 'permission';
 export type GoalWait = { waiting: 'user' | 'jobs'; resumeAt?: number; waitFor?: string[] };
 export type PauseReason = { kind: PauseKind; previous?: string; automaticStop?: AutoStopReason; wait?: GoalWait };
 export interface Goal {
   id: string; revision: number; text: string; status: GoalLifecycle;
   automatic: boolean; reason?: PauseReason;
   budget?: number; usedTokens: number; elapsedMs: number; turns: number;
+  lastCompactionIssue?: { at: number; reason: 'manual' | 'threshold' | 'overflow'; aborted: boolean; action: 'continued' | 'paused'; summary: string };
   progress: string; error?: string; completedAt?: number;
   waiting?: 'user' | 'jobs'; resumeAt?: number; waitFor?: string[];
 }
@@ -15,6 +16,7 @@ export type Schedule = 'running' | 'waiting_user' | 'waiting_jobs' | 'waiting_ho
 export type GoalUserState = 'running' | 'waiting' | 'paused' | 'completed';
 export const goalStateLabels: Record<GoalUserState, string> = { running: 'Running', waiting: 'Waiting', paused: 'Paused', completed: 'Completed' };
 export const pauseLabels: Record<PauseKind, string> = {
+  response_aborted: 'Model response aborted', continuation_interrupted: 'Continuation did not start',
   manual: 'Manually paused', blocked: 'External blocker', request_failed: 'Model request failed', budget: 'Token budget reached',
   no_tools: 'No tool activity', repeated_tools: 'Repeated tool activity', shutdown: 'Session ended', startup: 'Session restored',
   cancelled: 'Request cancelled', compaction_failed: 'Compaction failed', historical_stop: 'Historical stop', permission: 'Resume required',

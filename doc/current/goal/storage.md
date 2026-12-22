@@ -6,7 +6,7 @@
 
 每个主会话一个状态文件：`<getAgentDir()>/pi-suite/goals/session-<sessionId>/state.json`。`sessionId` 经 `encodeURIComponent` 编码并加固定前缀，因此 SDK 自定义 ID 也不能借 `.`、`..` 或路径分隔符离开该目录。未保存到磁盘的会话只用内存中的状态。
 
-文件内容为 `version: 1`、`sessionId`、单调递增的 `control` 和 `goal`。字段见 [目标字段](lifecycle.md#目标字段)。替换目标覆盖同一文件；clear 写入 `goal: null`，不保留被清除的目标。界面、用量与恢复都读这一份状态，没有快照集合、计量日志或权限副本。
+文件内容为 `version: 1`、`sessionId`、单调递增的 `control` 和 `goal`。字段见 [目标字段](lifecycle.md#目标字段)。可选的 `goal.lastCompactionIssue` 只保存最近一次异常的时间、类型、取消标记、处理结果和固定的错误类别，不存服务端原文，不参与权限和恢复判断。恢复目标保留该记录。替换目标覆盖同一文件；clear 写入 `goal: null`，不保留被清除的目标。界面、用量与恢复都读这一份状态，没有快照集合、计量日志或权限副本。
 
 - 同一会话的所有树分支共用目标、`revision`、用量、进度、预算与暂停状态。切换分支只撤销旧绑定、待交付的继续请求与等待，再绑定当前状态，不按所选历史恢复旧目标。
 - [失败请求重试](lifecycle.md#失败请求重试)的恢复资格只对发生失败的当前绑定有效。仅读到 `request_failed` 和错误文本不能授权 `/retry` 恢复目标。

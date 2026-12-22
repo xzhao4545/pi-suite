@@ -44,12 +44,15 @@
 
 | 暂停原因 | 如何继续 |
 | --- | --- |
-| 在编辑器中按 Esc、`ask_user` 被取消、压缩失败或取消 | 执行 `/goal resume`。修改正文不会恢复工作。 |
+| 在编辑器中按 Esc、`ask_user` 被取消、压缩被取消、手动压缩或溢出恢复失败 | 执行 `/goal resume`。修改正文不会恢复工作。 |
+| 模型响应中止（`response_aborted`）或宿主未启动下一轮（`continuation_interrupted`） | 用 `/goal status` 查看原因，确认后执行 `/goal resume`。 |
 | `goal_blocked` 或自动停跑（见下文） | 解决阻塞或检查进度后执行 `/goal resume`。 |
 | 请求最终失败（`request_failed`） | 执行 `/goal resume`，或按下文说明重试该请求。 |
 | `/goal pause` | 执行 `/goal resume`。 |
 | 预算耗尽 | 先提高预算，再执行 `/goal resume`。 |
 | 退出 Pi，或 Pi 冷启动 | 执行 `/goal resume`。新的 Pi 进程从不自行继续目标。 |
+
+**自动压缩。** 上下文接近阈值时，如果生成摘要失败但没有取消压缩，Pi 可以使用原上下文继续工作，目标不会因此暂停。这不需要开启无限重试。`/goal status` 显示最近一次压缩异常的时间、类型、错误类别和处理结果，恢复后仍可查看。
 
 **重试失败请求。** 自动重试保留当前运行的权限。目标因请求最终失败而暂停时，`/retry` 可以从首个重试请求起恢复目标权限。启用 `runtime.retryOnEmptyEnter`（默认关闭）后，在空编辑器中按 Enter 效果相同。
 
@@ -62,7 +65,7 @@
 
 **可选的无限重试。** 在 `/suite` 或 `pi-suite.json` 中将 `goal.disableAutoStop`（默认 `false`）设为 `true`，然后执行 `/reload`。这会关闭上述两种五轮暂停保护，并让正在执行的目标[无限重试失败的模型请求](../configuration.md#模型请求重试)，即使常规重试已关闭或次数耗尽。临时对话和子代理不受影响。**永久性错误也可能引发无限重试，循环可能持续产生费用。**
 
-执行目标时，按 Esc、执行 `/goal pause` 或 `/goal clear`、替换目标、退出 Pi 仍会停止当前工作。token 预算、`goal_blocked` 和 `goal_wait` 仍然有效。未能处理的上下文溢出、压缩失败或取消、目标存储无效仍会阻止自动续跑。
+执行目标时，按 Esc、执行 `/goal pause` 或 `/goal clear`、替换目标、退出 Pi 仍会停止当前工作。token 预算、`goal_blocked` 和 `goal_wait` 仍然有效。未能处理的上下文溢出、手动压缩失败、压缩取消或目标存储无效仍会阻止自动续跑。
 
 `ask_user` 被跳过或超时时，目标保持运行。这两种结果都不代表你的同意。
 

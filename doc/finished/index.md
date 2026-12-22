@@ -6,6 +6,8 @@
 
 以下 patched 宿主 UI/入口记录保留迁移前开发依赖组合的审计与验收细节，不作为现状或消费者安装证明。U1/T1/M1、净化及三组补丁清理已实施，当前官方未修改 Pi 1.5.0 的加载/运行范围见 [官方 Pi 插件兼容实施](./pi-suite/official-pi-compatibility/index.md)；消费者安装按用户指示 [延期](./pi-suite/official-pi-compatibility/index.md#状态与执行权限)，未实际 npm 发布。
 
+- [自动压缩失败时保持 Goal 续跑](./goal-threshold-compaction.md) — 区分阈值压缩和溢出恢复，保留执行计时、目标正文和最近异常诊断。
+- [Goal 结算与唤醒中断](./goal-settlement.md) — 区分空错误、中止和未启动的续跑，修正等待结算时的中止处理。
 - [Goal 运行隔离、持续重试与时间回放](./goal-retry-isolation.md) — 独立唤醒、可选持续重试、会话时区与结构化日志回放。
 - [后台结果可见性与 Goal 失败恢复](./notification-goal-recovery.md) — 运行中展示结果、临时对话隔离、匹配请求恢复与英文状态。
 - [本地时间显示](./local-time-display.md) — 统一绝对时间显示、时区配置和调度边界。

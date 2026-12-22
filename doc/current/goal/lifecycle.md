@@ -12,7 +12,8 @@
 | `waiting`、`resumeAt`、`waitFor` | `goal_wait` 的等待类型（`user` 或 `jobs`）、期限与等待的 ID |
 | `budget`、`usedTokens`、`turns` | 可选 token 上限、累计用量、响应次数 |
 | `elapsedMs` | 累计有效运行时间 |
-| `progress`、`error`、`completedAt` | 完成或阻塞证据、最近一次真实错误、完成时间 |
+| `lastCompactionIssue` | 最近一次压缩异常的时间、类型、取消标记、错误类别与处置结果，仅供诊断 |
+| `progress`、`error`、`completedAt` | 完成或阻塞证据、当前错误、完成时间 |
 
 状态矛盾的记录在读取时报错：`active` 必须自动且没有 `reason`，`paused` 必须有 `reason` 且不自动，`completed` 不自动。存储与导入见 [存储](storage.md)。
 
@@ -44,7 +45,9 @@
 | `request_failed` | 原生重试与[补充重试](../runtime/index.md#模型请求补充重试)均未继续，最终请求失败 | `/goal resume` 或[重试匹配的失败请求](#失败请求重试) |
 | `no_tools`、`repeated_tools` | [自动停跑](context.md#自动停跑) | `/goal resume`，停跑计数清零 |
 | `cancelled` | 输入框 Esc，或 `ask_user` 被系统取消 | `/goal resume`；`/goal edit <文本>` 保持暂停 |
-| `compaction_failed` | 压缩被取消或失败 | `/goal resume` |
+| `compaction_failed` | 压缩被取消、手动压缩失败或溢出恢复失败 | `/goal resume` |
+| `response_aborted` | 最终模型响应中止，但宿主没有收到取消运行的请求 | `/goal resume` |
+| `continuation_interrupted` | 目标未完成且没有等待，宿主最终空闲时既没启动下一轮，也没有排队的目标续跑请求 | `/goal resume` |
 
 `/goal resume` 对任何暂停原因都有效（预算耗尽除外），并清除原因、错误和等待，重置停跑计数。后台通知、`/reload`、树切换和压缩都不会恢复暂停的目标。
 
@@ -52,7 +55,7 @@
 
 同一运行中的原生重试、补充重试与 Responses 修复沿用本轮权限。`goal.disableAutoStop` 默认为 `false`。开启后，仅主会话中持有 `execute` 的目标执行轮对模型请求失败[无限重试](../runtime/index.md#模型请求补充重试)，并跳过 `no_tools`、`repeated_tools` 两种暂停。临时对话和子代理仍用常规重试策略。
 
-该设置不绕过 Esc、暂停、清除、替换、退出、预算、`goal_blocked` 或 `goal_wait`。未能处理的上下文溢出、压缩失败或取消、目标存储无效仍会阻止自动续跑。
+该设置不绕过 Esc、暂停、清除、替换、退出、预算、`goal_blocked` 或 `goal_wait`。未能处理的上下文溢出、手动压缩失败、压缩取消或目标存储无效仍会阻止自动续跑。
 
 只有获得 `execute` 的运行最终失败并暂停为 `request_failed`，才可通过 `/retry` 恢复目标。启用 `runtime.retryOnEmptyEnter` 后，空编辑器中的 Enter 走同一路径。
 
@@ -82,9 +85,11 @@
 | 目标执行轮正常结束，目标未完成且没有等待 | 安排下一轮继续 |
 | `agent_end` 后原生或补充重试 | 进入 `waiting_host`，等最终结算，不另外安排继续 |
 | 目标执行轮按有限重试策略耗尽次数，最终请求失败 | 在 `agent_settled` 时暂停为 `request_failed`，保存最终错误；`agent_before_settle` 只进入 `waiting_host` |
-| 手动或自动压缩成功 | `active` 目标继续：原本在等待的保持等待，否则安排下一轮（`willRetry` 时由宿主重试）；暂停的目标保持暂停 |
-| 压缩取消或失败 | 暂停为 `compaction_failed`，保留错误 |
-| 目标执行轮中按 Esc | 暂停为 `cancelled` |
+| 手动或自动压缩成功 | 工具循环中恢复计时，由宿主继续；`willRetry` 时等宿主重试。空闲活动目标安排续跑，等待或暂停状态保持不变 |
+| 自动阈值压缩失败且没有取消 | 继续使用原上下文，恢复压缩前的调度状态，不另发请求；执行权限、控制版本与自动停跑计数不变 |
+| 压缩取消、手动压缩失败或溢出恢复失败 | 暂停为 `compaction_failed`，保留错误类别 |
+| 续跑提议未生效 | `agent_start` 确认宿主接管，`agent_settled` 核对最终响应和待投递请求；不重复发送已提交的通知，无法继续时显示具体暂停原因 |
+| 目标执行轮中按 Esc | 暂停为 `cancelled`；含 `goal_wait` 已写入但宿主尚未结算的窗口，保存等待信息，撤销期限和唤醒 |
 | 临时对话请求失败或取消 | 不暂停目标，不阻止已排队的目标在宿主空闲后独立续跑 |
 | `ask_user` 返回 `skipped` | 目标保持 `active`，本轮继续；已有答案不代表同意 |
 | `ask_user` 返回 `timed_out` | 目标保持 `active`，自动答案作为推荐方案继续，不代表授权 |

@@ -161,6 +161,33 @@ test('clock reads do not persist ticks; pause freezes time and resume during old
   } finally { g.detach(); }
 });
 
+test('compaction preserves clock segments and cannot apply an old result to a new control', async t => {
+  let now = 0; t.mock.method(performance, 'now', () => now);
+  const { g, ctx, run, notifications, sessionId } = fixture();
+  try {
+    await g.start('Work', ctx);
+    const control = g.control, request = `goal:${g.goal!.id}`;
+    await g.compactFailed('threshold', false, 'Timeout', g.beforeCompact()()!);
+    assert.ok(notifications.has(sessionId, request)); assert.equal(g.control, control);
+    await run(); now = 100;
+    const failed = g.beforeCompact(); now = 900;
+    await g.compactFailed('threshold', false, 'Timeout', failed()!);
+    now = 1000; const success = g.beforeCompact(); now = 5000;
+    await g.compacted(false, success()!); now = 5100;
+    assert.equal(g.elapsedMs, 300); assert.equal(g.control, control);
+    assert.equal(notifications.has(sessionId, request), false);
+    g.endRun('Final error', 'failed');
+    await g.compactFailed('threshold', false, 'Timeout', g.beforeCompact()()!);
+    await g.beforeSettle({...event, outcome: 'error'}); await g.settled(false);
+    assert.equal(g.goal!.error, 'Final error');
+    await g.resume(); assert.equal(g.goal!.lastCompactionIssue?.summary, 'Timeout');
+    await run(); const late = g.beforeCompact(); await g.pause(ctx); await g.resume();
+    assert.equal(late(), undefined); await g.settled(true); await run();
+    await g.compactFailed('overflow', false, 'Server error', g.schedule);
+    assert.equal(g.goal!.reason?.kind, 'compaction_failed'); assert.equal(g.goal!.lastCompactionIssue?.action, 'paused');
+  } finally { g.detach(); }
+});
+
 test('quit/cold startup preserve diagnostics and current Goal across stale history branches', async () => {
   const { g, ctx, run, entries, notifications, sessionId } = fixture();
   try {

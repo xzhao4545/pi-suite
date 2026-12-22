@@ -22,8 +22,12 @@ const legacySchema = Type.Object({ ...storedFields,
 }, { additionalProperties: false });
 export const storedGoalSchema = Type.Object({ ...storedFields,
   status: Type.String({ enum: ['active', 'paused', 'completed'] }),
+  lastCompactionIssue: Type.Optional(Type.Object({
+    at: Type.Number(), reason: Type.String({ enum: ['manual', 'threshold', 'overflow'] }), aborted: Type.Boolean(),
+    action: Type.String({ enum: ['continued', 'paused'] }), summary: Type.String({ maxLength: 120 }),
+  }, { additionalProperties: false })),
   reason: Type.Optional(Type.Object({
-    kind: Type.String({ enum: ['manual', 'blocked', 'request_failed', 'budget', 'no_tools', 'repeated_tools', 'shutdown', 'startup', 'cancelled', 'compaction_failed', 'historical_stop', 'permission'] }),
+    kind: Type.String({ enum: ['manual', 'blocked', 'request_failed', 'response_aborted', 'continuation_interrupted', 'budget', 'no_tools', 'repeated_tools', 'shutdown', 'startup', 'cancelled', 'compaction_failed', 'historical_stop', 'permission'] }),
     previous: Type.Optional(Type.String()),
     automaticStop: Type.Optional(Type.String({ enum: ['no_tools', 'repeated_tools'] })),
     wait: Type.Optional(Type.Object({ ...waitFields, waiting: Type.String({ enum: ['user', 'jobs'] }) }, { additionalProperties: false })),

@@ -44,12 +44,15 @@ Use `/goal resume` to continue an unfinished goal or `/goal <objective>` to star
 
 | Cause of pause | How to continue |
 | --- | --- |
-| Esc in the editor, a cancelled `ask_user`, a failed or cancelled compaction | Run `/goal resume`. Editing the text does not resume work. |
+| Esc in the editor, a cancelled `ask_user` or compaction, failed manual compaction or overflow recovery | Run `/goal resume`. Editing the text does not resume work. |
+| The model response was aborted (`response_aborted`) or Pi did not start the next turn (`continuation_interrupted`) | Check `/goal status`, then run `/goal resume` when ready. |
 | `goal_blocked` or automatic stop (below) | Address the blocker or review progress, then run `/goal resume`. |
 | Final request failure (`request_failed`) | Run `/goal resume` or retry that exact request as described below. |
 | `/goal pause` | Run `/goal resume`. |
 | Budget exhausted | Raise the budget first, then run `/goal resume`. |
 | Quitting Pi, or a cold start of Pi | Run `/goal resume`. A new Pi process never continues a goal on its own. |
+
+**Automatic compaction.** If summarization fails near the context threshold without a cancellation, Pi can keep working with the original context. The goal stays active even with unlimited retries off. `/goal status` shows the time, type, error category and outcome of the latest compaction issue, even after you resume.
 
 **Retrying a failed request.** Automatic retries keep the current run's permissions. If the goal pauses after the final failure, `/retry` can restore goal access from the first request of the new run. Enter in an empty editor does the same when `runtime.retryOnEmptyEnter` is enabled (off by default).
 
@@ -62,7 +65,7 @@ Background notifications, `/reload`, tree navigation and compaction never restar
 
 **Optional unlimited retries.** Set `goal.disableAutoStop` (default `false`) to `true` in `/suite` or `pi-suite.json`, then run `/reload`. This disables both five-turn pauses and lets an executing goal [retry failed model requests indefinitely](../configuration.md#model-request-retries), even when ordinary retries are disabled or exhausted. It does not apply to side chats or subagents. **Permanent errors can trigger endless retries, and loops can keep incurring costs.**
 
-During goal execution, Esc, `/goal pause`, `/goal clear`, replacing the goal and quitting Pi still stop the current work. Token budgets, `goal_blocked` and `goal_wait` still apply. Unhandled context overflow, failed or cancelled compaction and invalid goal storage still stop automatic work.
+During goal execution, Esc, `/goal pause`, `/goal clear`, replacing the goal and quitting Pi still stop the current work. Token budgets, `goal_blocked` and `goal_wait` still apply. Unhandled context overflow, failed manual compaction, cancelled compaction and invalid goal storage still stop automatic work.
 
 An `ask_user` that is skipped or times out keeps the goal running. Neither result counts as your consent.
 

@@ -1,6 +1,15 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, SessionCompactFailedEvent } from '@earendil-works/pi-coding-agent';
 import { RETRY_TRIGGER } from '../runtime/retry/command.ts';
 import type { GoalManager } from './manager.ts';
+
+// Provider error text can contain request data. Persist only a bounded category.
+function errorSummary({aborted, errorMessage = ''}: SessionCompactFailedEvent): string {
+  if (aborted) return 'Cancelled';
+  if (/timeout|timed out/i.test(errorMessage)) return 'Timeout';
+  if (/rate limit|\b429\b/i.test(errorMessage)) return 'Rate limited';
+  if (/\b5\d\d\b/.test(errorMessage)) return 'Server error';
+  return 'Compaction failed';
+}
 
 export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): void {
   pi.on('before_agent_start', async (event, ctx) => {
@@ -30,9 +39,13 @@ export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): v
   pi.on('message_end', (event, ctx) => manager.messageEnd(event, ctx));
   pi.on('ui_prompt_start', () => manager.userPrompt(true));
   pi.on('ui_prompt_end', () => manager.userPrompt(false));
-  pi.on('session_before_compact', () => manager.beforeCompact());
+  // Pi serializes compactions. Overflow recovery can also fail without a before hook.
+  let compact: ReturnType<GoalManager['beforeCompact']> | undefined;
+  pi.on('session_before_compact', () => { compact = manager.beforeCompact(); });
   pi.on('session_compact', async (event, ctx) => {
-    await manager.compacted(event.willRetry);
+    const previous = compact?.(); compact = undefined;
+    if (!previous) return;
+    await manager.compacted(event.willRetry, previous);
     // Compaction retries and between-tool turns do not re-enter before_agent_start.
     // Pi polls steering before their already-arranged next request. Never steer an
     // idle completed goal or an arranged wait merely to rebuild its description.
@@ -40,5 +53,8 @@ export function registerGoalLifecycle(pi: ExtensionAPI, manager: GoalManager): v
       manager.steerInstruction(ctx);
     }
   });
-  pi.on('session_compact_failed', event => manager.compactFailed(event.errorMessage));
+  pi.on('session_compact_failed', event => {
+    const previous = compact ? compact() : manager.schedule; compact = undefined;
+    if (previous) return manager.compactFailed(event.reason, event.aborted, errorSummary(event), previous);
+  });
 }

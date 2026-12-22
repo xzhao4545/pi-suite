@@ -4,8 +4,7 @@
 
 ## 任务索引
 
-- [自动压缩失败时保持 Goal 续跑](goal-threshold-compaction.md)
-- [Goal 结算与唤醒中断](goal-settlement.md)
+- 暂无待办。
 
 ## 规则
 

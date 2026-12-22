@@ -26,9 +26,10 @@ export function goalInstruction(ctx: ExtensionContext, goal: Goal | undefined, a
   const state: Control = { goalId: goal?.id ?? null, revision: goal?.revision ?? null, control, access,
     budget: goal?.budget ?? null, status: goal?.status ?? 'none' };
   const previous = last?.role === 'custom' ? last.details as Control | undefined : undefined;
-  if (JSON.stringify(previous) === JSON.stringify(state)) return;
   const anchored = anchor?.role === 'custom' ? anchor.details as Control | undefined : undefined;
   const full = goal && (anchored?.goalId !== goal.id || anchored.revision !== goal.revision);
+  // Compaction may keep a matching control but discard the objective it references.
+  if (!full && JSON.stringify(previous) === JSON.stringify(state)) return;
   return { customType: full ? GOAL_CONTEXT : GOAL_CONTROL, display: false, details: state,
     content: full ? `Current Goal instruction:\n${rules}\n${JSON.stringify({ ...state, objective: goal.text })}` :
       `Current Goal control (replaces earlier ones):\n${JSON.stringify(state)}` };

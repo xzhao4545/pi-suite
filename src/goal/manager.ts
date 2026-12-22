@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext, MessageEndEvent, SessionStartEvent, SessionShutdownEvent } from '@earendil-works/pi-coding-agent';
+import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext, MessageEndEvent, SessionCompactFailedEvent, SessionStartEvent, SessionShutdownEvent } from '@earendil-works/pi-coding-agent';
 import type { SessionBinding, Binding } from '../runtime/binding.ts';
 import { isQuestion, type Notifications } from '../runtime/notifications.ts';
 import type { StatusPublisher } from '../ui/status.ts';
@@ -35,6 +35,7 @@ export class GoalManager {
   private pendingElapsed = 0;
   private failedEntryId?: string;
   private lastError?: string;
+  private boundaryOutcome?: AgentBeforeSettleEvent['outcome'];
   private readonly waitResources: GoalWaitResources;
   private completedTimer?: NodeJS.Timeout;
   private clock?: NodeJS.Timeout;
@@ -339,6 +340,7 @@ export class GoalManager {
   async startRun(ctx?: ExtensionContext): Promise<void> {
     if (!this.associated) return;
     // A retry changes the signal, not the control this run was granted.
+    this.boundaryOutcome = undefined;
     this.runSignal = ctx?.signal;
     if (!this.canContinue) return;
     await this.change(() => {
@@ -373,6 +375,8 @@ export class GoalManager {
   }
   async beforeSettle(event: AgentBeforeSettleEvent): Promise<void> {
     if (!this.canContinue) return;
+    // Only a subsequent agent_start confirms that Pi accepted a boundary proposal.
+    this.boundaryOutcome = event.outcome;
     if (event.outcome === 'error' || event.continue || event.context?.pendingMessages.length) { this.cancelRequest(); this.transition('waiting_host'); return; }
     if (event.outcome === 'aborted') return;
     await this.change(() => {
@@ -387,13 +391,22 @@ export class GoalManager {
     const failedEntryId = this.failedEntryId;
     this.failedEntryId = undefined;
     if (this.executing) await this.change(() => {
-      if (this.runControlRevision === this.controlRevision) {
-        if (aborted && !this.goal!.waiting) this.pauseFor('cancelled');
-        else if (this.lastError) {
-          this.pauseFor('request_failed', this.lastError);
+      // goal_wait advances control itself. Esc before settlement must also cancel that
+      // wait; a later resume has already cleared it and owns a different control.
+      if (aborted && this.goal!.waiting === 'jobs') this.pauseFor('cancelled');
+      else if (this.runControlRevision === this.controlRevision) {
+        if (aborted) this.pauseFor('cancelled');
+        else if (this.boundaryOutcome === 'aborted') this.pauseFor('response_aborted');
+        else if (this.boundaryOutcome === 'error' || this.lastError !== undefined) {
+          this.pauseFor('request_failed', this.lastError?.trim() || 'Model request failed');
           if (failedEntryId) this.failedRequest = { entryId: failedEntryId, goalId: this.goal!.id,
             revision: this.goal!.revision, control: this.controlRevision };
-        } else if (!this.goal!.waiting) this.transition('idle');
+        } else if (!this.goal!.waiting) {
+          // A held batch can still start after settlement. A consumed proposal cannot:
+          // do not resubmit it over a later extension's decision to stop.
+          if (this.notifications.has(this.runBinding!.sessionId, this.requestId)) this.transition('idle');
+          else this.pauseFor('continuation_interrupted');
+        }
       } else if (!this.goal!.waiting && this.goal!.automatic) { this.transition('idle'); this.request(); }
     });
     this.runGoalId = undefined; this.runRevision = undefined; this.runBinding = undefined; this.runAccess = undefined; this.runSignal = undefined; this.lastError = undefined;
@@ -407,19 +420,35 @@ export class GoalManager {
     if (status === 'answered' || status === 'timed_out') this.transition('running');
     else if (status === 'cancelled') await this.change(() => { this.goal!.waiting = 'user'; this.pauseFor('cancelled'); });
   }
-  beforeCompact(): void { if (this.goal?.status === 'active' && !this.goal.waiting) this.transition('waiting_host'); }
-  async compacted(willRetry: boolean): Promise<void> {
+  beforeCompact() {
+    const binding = this.binding.current, goal = this.goal, control = this.control, schedule = this.schedule;
+    if (goal?.status === 'active' && !goal.waiting && !(this.associated && !this.owned)) this.transition('waiting_host');
+    return () => binding && this.isCurrent(binding) && goal?.id === this.goal?.id && goal?.revision === this.goal?.revision &&
+      control === this.control ? schedule : undefined;
+  }
+  async compacted(willRetry: boolean, previous: Schedule): Promise<void> {
     if (!this.goal || this.goal.status === 'completed') return;
     await this.change(() => {
       // Compaction can continue active work, but it is not a new user turn.
       if (this.goal?.status !== 'active') return;
       if (this.goal.waiting) { this.transition(this.goal.waiting === 'user' ? 'waiting_user' : 'waiting_jobs'); return; }
       this.activity.reset();
-      if (!willRetry) { this.transition('idle'); this.request(); }
+      // Between tools the low-level run continues without another agent_start.
+      if (previous === 'running' && this.canContinue) this.transition('running');
+      else if (!willRetry) { this.transition('idle'); this.request(); }
     });
-    if (!willRetry) this.notifications.afterHostOperation();
+    if (!willRetry && previous !== 'running') this.notifications.afterHostOperation();
   }
-  async compactFailed(error?: string): Promise<void> { if (this.goal?.status === 'active' && !(this.associated && !this.owned)) await this.change(() => this.pauseFor('compaction_failed', error)); }
+  async compactFailed(reason: SessionCompactFailedEvent['reason'], aborted: boolean, summary: string, previous: Schedule): Promise<void> {
+    if (this.goal?.status !== 'active' || (this.associated && !this.owned)) return;
+    const continued = reason === 'threshold' && !aborted;
+    await this.change(() => {
+      this.goal!.lastCompactionIssue = { at: Date.now(), reason, aborted, action: continued ? 'continued' : 'paused', summary };
+      if (!continued) this.pauseFor('compaction_failed', summary);
+      else if (previous !== 'running' || this.canContinue) this.transition(previous);
+    });
+    this.binding.current?.ctx.ui.notify(continued ? 'Auto-compaction failed · keeping original context' : 'Goal paused · compaction failed', 'warning');
+  }
   requireOwned(id: string, ctx: ExtensionContext, access: 'execute' | 'complete' = 'execute', signal?: AbortSignal): Goal {
     if (!this.goal || this.goal.id !== id) throw new ToolError('NOT_FOUND', 'No such goal; use the goalId from the latest Goal instruction', id);
     if (access === 'execute' && this.goal.status !== 'active') throw new ToolError('NOT_RUNNING', `Goal is ${this.goal.status}; goal_wait and goal_blocked require a running goal. Handle the user's request instead.${this.goal.status === 'paused' ? ' The user can run /goal resume to continue automatically.' : ''}`, id);
