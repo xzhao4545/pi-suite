@@ -4,7 +4,7 @@
 
 ## 任务索引
 
-- 暂无待办。
+- [自动压缩失败时保持 Goal 续跑](goal-threshold-compaction.md)
 
 ## 规则
 
