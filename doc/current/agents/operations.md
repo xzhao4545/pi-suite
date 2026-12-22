@@ -1,5 +1,9 @@
 # 工具与操作
 
+## 切换父会话
+
+Pi 1.11.0 上，`/new`、`/resume`、`/fork` 或 `/clone` 若触发[会话切换保护](runtime.md#进程注册与-reload)，会留在原会话，后台工作继续。等待完成，或在 `/subagents` 和 `/subagents workflows` 中停止对应执行，待清理结束后重新发起切换。`/reload` 和退出不走该检查。
+
 ## 模型工具
 
 | 工具 | 参数与返回 |

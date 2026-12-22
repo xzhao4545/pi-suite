@@ -6,13 +6,13 @@ import { ToolError } from '../runtime/errors.ts';
 import type { AgentRecord, AgentType, ModelOverrides, ModelSource, StartAgent, ParentContext } from './types.ts';
 
 export function parentModelRuntime(ctx: Pick<ExtensionContext, 'modelRegistry'>): ModelRuntime {
-  // Pi 1.5.0 keeps this field private (doc/current/agents/models.md#模型运行时桥接). Check the
+  // Pi keeps this field private (doc/current/agents/models.md#模型运行时桥接). Check the
   // runtime methods, not class identity: CLI bundles and SDK modules can load different classes.
   // Passing undefined would make createAgentSession silently create an independent runtime.
   const runtime = (ctx.modelRegistry as unknown as { runtime?: ModelRuntime }).runtime;
   if (!runtime || typeof runtime.getModel !== 'function' || typeof runtime.streamSimple !== 'function'
     || typeof runtime.resolveModel !== 'function') {
-    throw new ToolError('MODEL_RUNTIME_UNAVAILABLE', 'Pi compatibility error: ModelRegistry.runtime cannot supply the parent model runtime, so child agents and type mentions cannot start; no independent runtime will be created. Run the Pi version this package supports (1.5.0).');
+    throw new ToolError('MODEL_RUNTIME_UNAVAILABLE', 'Pi compatibility error: ModelRegistry.runtime cannot supply the parent model runtime, so child agents and type mentions cannot start; no independent runtime will be created. Check the supported Pi versions in the installation guide.');
   }
   return runtime;
 }

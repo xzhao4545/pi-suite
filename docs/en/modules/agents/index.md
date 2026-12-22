@@ -28,6 +28,8 @@ Each subagent has a stable `agent_` ID. Each execution, including every resume, 
 
 Top-level sessions are saved to disk by default (`agents.persistSessions`). The in-memory transcript of a run that ended more than 10 minutes ago may be released after you close its viewer. The record, result and saved session stay available.
 
+**Switching sessions on Pi 1.11.0:** If the current session has unfinished subagents or workflows, including queued or waiting work, Suite cancels the `/new`, `/resume`, `/fork` or `/clone` request. The work continues. Wait for it to finish, or stop it in `/subagents` or `/subagents workflows` and retry after cleanup. Standalone jobs and unread results from finished runs do not block a switch.
+
 `/reload` replaces idle subagent and workflow runtimes. If Pi reports a runtime from an earlier load, you can still steer or stop existing runs and answer their questions. Once the runs finish and their results have been delivered, run `/reload` again to start or resume agents and launch workflows. If the warning asks you to restart Pi, restart it once. Replacing a runtime can release unsaved subagent transcripts.
 
 ## Tools

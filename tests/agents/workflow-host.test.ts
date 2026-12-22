@@ -192,20 +192,37 @@ test('reload/new/resume preserve workflow and queued-agent owners; quit waits fo
     const queued = await agents.start({prompt: 'QUEUED'}, {ctx}, config); assert.equal(queued.record.state, 'queued');
     const task = await workflow.start({script: script(`await agent('before', {gate: 'sleep 0.4'}); return await agent('after');`)}, {ctx}, config);
     await until(() => collapse(task.workflowProgress).agents.some(row => row.gateJobId));
-    await current.session.reload(); await runtime.newSession();
+    await current.session.reload();
+    const retiring = 'dispose' in current.services.modelRuntime;
+    const switched = await runtime.newSession();
+    assert.equal(switched.cancelled, retiring);
+    if (retiring) {
+      assert.equal(current.session.sessionManager.getSessionId(), owner);
+      assert.equal((await runtime.switchSession(original)).cancelled, true);
+      assert.ok(current.notices.some(n => n.type === 'warning' && n.text.includes('/subagents')));
+    }
     block.resolve(); await workflow.finished(task.id); await queued.done.promise; await blocking.done.promise;
     assert.equal(task.status, 'completed', task.error); assert.equal(queued.record.state, 'completed', queued.record.error);
     for (const record of agents.records()) assert.equal(record.ownerSessionId, owner);
-    assert.equal(current.session.sessionManager.getBranch().filter(e => e.type === 'custom_message' && JSON.stringify(e.content).includes(task.id)).length, 0);
-    await runtime.switchSession(original); await until(() => task.notified); await current.idle();
-    assert.strictEqual(workflowRuntime().owner, workflow); assert.equal(task.notified, true);
-    assert.equal(current.faux.state.callCount, 1, 'restored agent and workflow results share a single wake');
     const notices = () => current.session.sessionManager.getBranch().filter(e => e.type === 'custom_message' && JSON.stringify(e.content).includes(task.id));
+    if (retiring) {
+      // Results are delivered in the protected session, before the user retries the switch.
+      await until(() => task.notified); await current.idle(); assert.equal(notices().length, 1);
+      assert.equal((await runtime.newSession()).cancelled, false);
+    }
+    assert.equal(notices().length, 0);
+    assert.equal((await runtime.switchSession(original)).cancelled, false); await until(() => task.notified); await current.idle();
+    assert.strictEqual(workflowRuntime().owner, workflow); assert.equal(task.notified, true);
+    assert.equal(current.faux.state.callCount, retiring ? 0 : 1, 'only results still pending on return wake the parent');
     assert.equal(notices().length, 1); await current.session.reload(); assert.equal(notices().length, 1);
     current.faux.setResponses([fauxAssistantMessage('long gate')]);
     const stopped = await workflow.start({script: script(`return agent('gate', {gate: 'sleep 20'});`)}, {ctx}, loadConfig(root));
     await until(() => collapse(stopped.workflowProgress).agents.some(row => row.gateJobId));
     const jobId = collapse(stopped.workflowProgress).agents[0].gateJobId!;
+    if (retiring) {
+      assert.equal(agents.cleanupOwners().has(owner), false, 'only the workflow gate is active');
+      assert.equal((await runtime.newSession()).cancelled, true);
+    }
     await runtime.dispose();
     assert.equal(stopped.status, 'killed', stopped.error); assert.equal(workflow.settled(stopped.id), true);
     assert.equal(workflow.jobManager().peek(jobId).cleanup.state, 'managed_scope_confirmed');

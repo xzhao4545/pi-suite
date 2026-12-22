@@ -11,6 +11,7 @@ import { Dock } from '../ui/dock.ts';
 import { StatusPublisher } from '../ui/status.ts';
 import { AskManager, registerAsk } from '../ask/index.ts';
 import { WaitRegistry, registerWait } from './wait.ts';
+import { protectSessionWork } from '../agents/registry.ts';
 import { recordsIn } from '../agents/records.ts';
 import { visibleAgent, type AgentType } from '../agents/types.ts';
 import { registerSuiteCommand } from './settings/index.ts';
@@ -89,6 +90,8 @@ export async function createSuite(pi: ExtensionAPI, initial: ExtensionContext, f
   let startTool: ReturnType<typeof import("../agents/tools.ts").registerAgentTools> | undefined;
   let mentions: ReturnType<typeof import("../agents/mentions/index.ts").registerAgentMentions> | undefined;
   let subagentsDeps: SubagentsDeps | undefined;
+  pi.on('session_before_switch', protectSessionWork);
+  pi.on('session_before_fork', protectSessionWork);
   if (agents) {
     startTool = agentApi![1].registerAgentTools(pi, agents, waits, () => config, schedules, agentJobViewer!.viewer.jobs);
     const reload = (cwd: string) => {

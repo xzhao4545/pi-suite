@@ -98,7 +98,14 @@ test('SDK child retains private and assigned stores across parent reload/fork an
     await entered.promise;
     await first.session.reload();
     assert.strictEqual(agentRuntime().owner, manager); assert.strictEqual(run.parent.taskStore, originalStore);
-    await runtime.fork(current.session.sessionManager.getLeafId()!, {position: 'at'});
+    const fork = () => runtime.fork(current.session.sessionManager.getLeafId()!, {position: 'at'});
+    if ('dispose' in first.services.modelRuntime) {
+      assert.equal((await fork()).cancelled, true);
+      assert.equal(ctx.sessionManager.getSessionId(), originalId);
+      continueChild.resolve();
+      assert.equal((await run.done.promise).state, 'completed', run.record.error);
+    }
+    assert.equal((await fork()).cancelled, false);
     const forkId = ctx.sessionManager.getSessionId(); assert.notEqual(forkId, originalId);
     const forkPath = taskPath(root, forkId), forkStore = taskStore(forkPath, forkPath);
     const forkSeed = await forkStore.snapshot();

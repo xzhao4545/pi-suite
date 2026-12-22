@@ -102,7 +102,9 @@ agent_start 在分配 run 之前捕获父级的 cwd、模型、模型目录、th
 
 `runtime.ts` 通过 `owner.ts` 在进程全局槽位 `Symbol.for('pi-suite.agents.runtime.v1')` 中创建或复用 manager，按 agentDir 区分。槽位名称定义在 `registry.ts`。首次启动 child 时按顺序加载 `runner.ts` 和 `child.ts`。工具 renderer 查名称只读取已注册的 manager，按 id 和可选 runId 匹配，跳过 workflow child；找不到时显示原 ID，不创建 manager，也不读取历史文件。
 
-会话切换和树导航只更换订阅。/reload 后如何替换或保留旧 manager 见 [会话和通知](../runtime/index.md#会话和通知)。以下任一情况使旧 manager 在 /reload 时保留：
+`protectSessionWork` 在 `session_before_switch` 和 `session_before_fork` 检查[父模型运行时](models.md#模型运行时桥接)。在 Pi 1.11.0 上，若当前会话 ID 在任一 agents 或 workflow owner 的 `cleanupOwners()` 中，提示并返回 `{ cancel: true }`。这覆盖任务准入、排队、执行、停止清理、workflow 等待 gate 和最终写入。按会话而非可见分支判断；直接查询已注册的 owner，含 reload 后保留的执行。独立 job、其他会话的执行、已结算的未读结果不阻止切换。Pi 1.8.0 和 1.10.0 可以在执行期间切换。
+
+成功切换会话和树导航时，执行 owner 只更换订阅。/reload 后如何替换或保留旧 manager 见 [会话和通知](../runtime/index.md#会话和通知)。以下任一情况使旧 manager 在 /reload 时保留：
 
 - 有未结算的 run，或停止操作尚未返回；
 - 有父级尚未看到的问题；

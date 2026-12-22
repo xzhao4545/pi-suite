@@ -26,8 +26,8 @@
 ## 官方宿主与支持范围
 
 - 验收基线为官方未修改的 Pi 1.8.0；各专项验收记录注明了实际使用的 Pi 版本。`dist/bundle/cli.js` 与 `dist/bundle/rpc-entry.js` 通过实际加载和运行验收。
-- Linux 上官方 Pi 1.8.0 通过类型检查和全量回归（284 项），包括实际 CLI／RPC 与自定义目录的子代理续跑；环境变量传输用例覆盖 pipe、PTY、detector 和标准输入。
-- Linux、Node 24.22.2 下，三个 Pi 包均为 1.11.0 时类型检查通过，全量 323/325。失败项为工作流和排队子代理跨会话执行、子代理跨 fork 更新私有及分配任务。两项在 1.10.0 均通过。独立 SDK 对照确认：单独 reload 成功，new、fork、switchSession 替换父模型运行时后排队执行失败，见[模型运行时桥接](agents/models.md#模型运行时桥接)。
+- Linux、Node 24.22.2 下，官方 Pi 1.8.0 和 1.11.0 分别通过类型检查和全量回归（各 325/325），包括实际 CLI／RPC、自定义目录的子代理续跑及 pipe、PTY、detector 和标准输入的环境变量传输。
+- `workflow-host.test.ts` 和 `tasks/agents.test.ts` 在官方 Pi 1.8.0、1.10.0、1.11.0 上均通过。SDK 离线验证覆盖 reload、new、fork、switchSession 和退出，核对排队执行、工具后续请求、workflow 后续步骤、任务隔离和结果单次投递。1.11.0 验证的是[切换前保护](agents/runtime.md#进程注册与-reload)和结算后重试，不代表活动执行可迁移到新会话。
 - Windows 上使用官方 Pi 1.8.0 验证实际 CLI／RPC 与 ConPTY，并用本机安装的 Pi 离线加载源码，验证任务、子代理和 Jobs 工具调用。
 - Linux PTY/xterm 覆盖 regular/fullscreen 下的 Tasks/Subagents/Jobs、Dock、正文搜索、工具键盘展开、活动 child 的中文原生 Editor、持久 clone、resize、返回和自然退出。本地 HTTP SSE 覆盖 Responses 保存、重启 resume，以及同模型/跨模型的原版 phase 行为。
 - 包以 `pi-suite` 发布到 npm，发布流程见[发布](./installation.md#发布)。从 npm 和本地路径的端到端安装延期，不计为通过，见 [安装验收边界](../finished/pi-suite/official-pi-compatibility/index.md#状态与执行权限)。

@@ -142,6 +142,6 @@ child 与父会话共用同一个模型运行时（Provider、认证和路由状
 
 共享 runtime 意味着 child 只隔离模型和会话选择，Provider、认证和路由状态与父会话相同。Pi 升级可能改变私有字段及对象协议；开发基线与验证范围见[宿主验收](../validation.md#官方宿主与支持范围)。Provider、临时认证及虚拟路由的继承只在已验证范围内保证。
 
-Pi 1.11.0 的 `AgentSessionRuntime` 替换会话时会释放不同于新对象的旧 `ModelRuntime`。旧对象的方法仍存在，但后续认证解析会中止。排队或仍需继续请求的子代理依赖该对象，可能在父会话切换后失败。
+Pi 1.11.0 的 `AgentSessionRuntime` 替换会话时会释放不同于新对象的旧 `ModelRuntime`。旧对象的方法仍存在，但后续认证解析会中止。宿主没有提供延长该对象寿命的接口。Suite 根据父运行时是否提供 `dispose` 启用[会话切换保护](runtime.md#进程注册与-reload)，不接管其释放，也不将执行迁移到新会话的 Provider、认证或路由。
 
 [返回 agents](index.md)
