@@ -7,6 +7,8 @@
 - Node.js 24 or later.
 - Official, unmodified Pi **1.8.0** or later. The suite is developed and tested against 1.8.0 and follows Pi releases.
 
+> **Known limitation in Pi 1.11.0:** Switching the parent session can interrupt queued subagents or those that need another model request. Wait for subagents and workflows to finish before switching sessions with `/new`, `/fork` or `/resume`. Use Pi 1.10.0 if background work must continue across session switches.
+
 ## Install from npm
 
 ```sh
